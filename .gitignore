@@ -1,0 +1,28 @@
+# Python environments
+.venv/
+venv/
+.conda/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Credentials and secrets
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
