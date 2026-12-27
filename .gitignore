@@ -22,7 +22,11 @@ __pycache__/
 # IDE
 .vscode/
 
+# Database
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Market data
+data/market/
