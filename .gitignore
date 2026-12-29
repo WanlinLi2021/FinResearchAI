@@ -30,3 +30,6 @@ __pycache__/
 
 # Market data
 data/market/
+
+# Tests
+.coverage
