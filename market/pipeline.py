@@ -1,3 +1,5 @@
+"""Market data ETL pipeline."""
+
 import argparse
 import json
 import sqlite3
@@ -5,6 +7,9 @@ import sys
 
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
+
+from market.pipeline_result import PipelineResult
 
 from market.client import fetch_daily, MarketAPIError
 
@@ -16,18 +21,44 @@ from market.config import (
 )
 
 from market.models import transform_daily
+from market.storage import save_json
 
-from market.storage import save_json, load_prices
+from market.repository import MarketRepository
+from market.sqlite_repository import SQLiteMarketRepository
 
 
 def run_pipeline(
     symbol: str,
     replay: Path | None = None,
+    *,
+    repository: MarketRepository | None = None,
 ) -> dict:
+    """
+    Execute the market data ETL pipeline.
+
+    Args:
+        symbol: Stock ticker symbol.
+        replay: Optional raw snapshot for historical replay.
+        repository: Optional market data repository.
+
+    Returns:
+        Pipeline execution summary.
+    """
+
+    started_at = perf_counter()
 
     symbol = validate_symbol(symbol)
 
+    # Default repository for backward compatibility
+    if repository is None:
+        repository = SQLiteMarketRepository(DB_PATH)
+
+    # ------------------------------------------
+    # Step 1: Extract or replay market data
+    # ------------------------------------------
+
     if replay is None:
+
         print(f"[1/4] Fetching {symbol}")
 
         payload = fetch_daily(symbol)
@@ -50,6 +81,7 @@ def run_pipeline(
         save_json(raw_path, snapshot)
 
     else:
+
         print(f"[1/4] Replaying {replay}")
 
         raw_path = replay
@@ -70,9 +102,20 @@ def run_pipeline(
 
         run_id = raw_path.stem
 
+    # ------------------------------------------
+    # Step 2: Raw data snapshot
+    # ------------------------------------------
+
     print(f"[2/4] Raw snapshot: {raw_path}")
 
-    rows, rejected = transform_daily(payload, symbol)
+    # ------------------------------------------
+    # Step 3: Transform and validate data
+    # ------------------------------------------
+
+    rows, rejected = transform_daily(
+        payload,
+        symbol,
+    )
 
     report_path = REPORT_DIR / symbol / f"{run_id}.json"
 
@@ -83,30 +126,52 @@ def run_pipeline(
         f"Rejected: {len(rejected)}"
     )
 
-    total = load_prices(
-        DB_PATH,
-        rows,
-        fetched_at,
+    if not rows:
+        raise ValueError(
+            f"No valid market data available for {symbol}"
+        )
+
+    # ------------------------------------------
+    # Step 4: Load through repository
+    # ------------------------------------------
+
+    total = repository.save_prices(
+        records=rows,
+        fetched_at=fetched_at,
     )
 
-    print(f"[4/4] Database rows for {symbol}: {total}")
+    print(
+        f"[4/4] Database rows for {symbol}: {total}"
+    )
 
-    summary = {
-        "symbol": symbol,
-        "source": "alpha_vantage",
-        "fetched_at": fetched_at,
-        "valid_rows": len(rows),
-        "rejected_rows": len(rejected),
-        "database_rows": total,
-        "first_date": rows[0].trade_date,
-        "latest_date": rows[-1].trade_date,
-        "latest_close": rows[-1].close,
-    }
+    # ------------------------------------------
+    # Pipeline execution summary
+    # ------------------------------------------
 
-    return summary
+    duration_ms = round(
+        (perf_counter() - started_at) * 1000,
+        2,
+    )
+
+    result = PipelineResult(
+        run_id=run_id,
+        symbol=symbol,
+        source="alpha_vantage",
+        fetched_at=fetched_at,
+        valid_rows=len(rows),
+        rejected_rows=len(rejected),
+        database_rows=total,
+        first_date=rows[0].trade_date,
+        latest_date=rows[-1].trade_date,
+        latest_close=rows[-1].close,
+        duration_ms=duration_ms,
+    )
+
+    return result.to_dict()
 
 
 def main() -> int:
+
     parser = argparse.ArgumentParser()
 
     parser.add_argument(
@@ -122,6 +187,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+
         result = run_pipeline(
             symbol=args.symbol,
             replay=args.replay,
