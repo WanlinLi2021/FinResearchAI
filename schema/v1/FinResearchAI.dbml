@@ -1,0 +1,541 @@
+// FinResearch AI | v1 | UTC timestamps and ISO dates stored as text. SQLite checks in schema.sql.
+Table companies {
+  id integer [pk]
+  name text [not null]
+  cik text
+  sector text
+  industry text
+  country text
+  website text
+  indexes {
+    (cik) [unique]
+  }
+}
+
+Table securities {
+  id integer [pk]
+  company integer [not null, ref: > companies.id]
+  share_class text
+  currency text [not null]
+  listed_on text
+  delisted_on text
+}
+
+Table listings {
+  id integer [pk]
+  security integer [not null, ref: > securities.id]
+  exchange text [not null]
+  symbol text [not null]
+  valid_from text [not null]
+  valid_to text
+  indexes {
+    (exchange,symbol,valid_from) [unique]
+  }
+}
+
+Table universes {
+  id integer [pk]
+  name text [not null]
+  version text [not null]
+  rules text [not null]
+  indexes {
+    (name,version) [unique]
+  }
+}
+
+Table members {
+  id integer [pk]
+  universe integer [not null, ref: > universes.id]
+  security integer [not null, ref: > securities.id]
+  valid_from text [not null]
+  valid_to text
+  indexes {
+    (universe,security,valid_from) [unique]
+  }
+}
+
+Table datasets {
+  id integer [pk]
+  name text [not null]
+  version text [not null]
+  kind text [not null]
+  universe integer [not null, ref: > universes.id]
+  cutoff_at text [not null]
+  adjustment_policy text [not null]
+  calendar text [not null]
+  manifest_uri text
+  indexes {
+    (name,version) [unique]
+  }
+}
+
+Table pipeline_runs {
+  id integer [pk]
+  cutoff_at text [not null]
+  dataset integer [not null, ref: > datasets.id]
+  run_key text [not null]
+  job text [not null]
+  started_at text [not null]
+  finished_at text
+  status text [not null]
+  source_uri text
+  error text
+  indexes {
+    (dataset,run_key) [unique]
+  }
+}
+
+Table dataset_snapshots {
+  id integer [pk]
+  run integer [not null, ref: > pipeline_runs.id]
+  manifest_uri text [not null]
+  sha256 text [not null]
+  published_at text [not null]
+  indexes {
+    (run) [unique]
+  }
+}
+
+Table pipeline_watermarks {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [not null, ref: > securities.id]
+  pipeline text [not null]
+  last_successful_date text [not null]
+  indexes {
+    (dataset,security,pipeline) [unique]
+  }
+}
+
+Table data_quality_issues {
+  id integer [pk]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [ref: > securities.id]
+  affected_date text
+  rule_code text [not null]
+  severity text [not null]
+  details text [not null]
+  resolution_status text [not null]
+  resolved_at text
+}
+
+Table trading_sessions {
+  id integer [pk]
+  calendar_code text [not null]
+  session_date text [not null]
+  open_at text [not null]
+  close_at text [not null]
+  is_early_close integer [not null]
+  indexes {
+    (calendar_code,session_date) [unique]
+  }
+}
+
+Table daily_prices {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [not null, ref: > securities.id]
+  trade_date text [not null]
+  open real [not null]
+  high real [not null]
+  low real [not null]
+  close real [not null]
+  volume real [not null]
+  adj_open real
+  adj_high real
+  adj_low real
+  adj_close real
+  adj_volume real
+  fetched_at text [not null]
+  indexes {
+    (dataset,security,trade_date) [unique]
+  }
+}
+
+Table daily_price_revisions {
+  id integer [pk]
+  price integer [not null, ref: > daily_prices.id]
+  old_run integer [not null, ref: > pipeline_runs.id]
+  replacement_run integer [not null, ref: > pipeline_runs.id]
+  recorded_at text [not null]
+  prior_json text [not null]
+}
+
+Table corporate_actions {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [not null, ref: > securities.id]
+  event_key text [not null]
+  action_type text [not null]
+  effective_date text [not null]
+  available_at text [not null]
+  split_ratio real
+  dividend real
+  currency text
+  indexes {
+    (dataset,security,event_key) [unique]
+  }
+}
+
+Table forward_returns {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [not null, ref: > securities.id]
+  signal_date text [not null]
+  horizon integer [not null]
+  entry_date text [not null]
+  exit_date text [not null]
+  entry_price real [not null]
+  exit_price real [not null]
+  return_value real [not null]
+  available_at text [not null]
+  indexes {
+    (dataset,security,signal_date,horizon) [unique]
+  }
+}
+
+Table factor_definitions {
+  id integer [pk]
+  code text [not null]
+  name text [not null]
+  family text [not null]
+  description text [not null]
+  indexes {
+    (code) [unique]
+  }
+}
+
+Table factor_versions {
+  id integer [pk]
+  factor integer [not null, ref: > factor_definitions.id]
+  version text [not null]
+  formula text [not null]
+  inputs_json text [not null]
+  lookback integer [not null]
+  status text [not null]
+  code_ref text [not null]
+  indexes {
+    (factor,version) [unique]
+  }
+}
+
+Table factor_values {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  version integer [not null, ref: > factor_versions.id]
+  security integer [not null, ref: > securities.id]
+  signal_date text [not null]
+  score real [not null]
+  available_at text [not null]
+  indexes {
+    (dataset,version,security,signal_date) [unique]
+  }
+}
+
+Table factor_daily_evaluations {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  version integer [not null, ref: > factor_versions.id]
+  signal_date text [not null]
+  horizon integer [not null]
+  ic real
+  spread real
+  pairs integer [not null]
+  coverage real [not null]
+  indexes {
+    (dataset,version,signal_date,horizon) [unique]
+  }
+}
+
+Table factor_period_evaluations {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  version integer [not null, ref: > factor_versions.id]
+  start_date text [not null]
+  end_date text [not null]
+  horizon integer [not null]
+  mean_ic real
+  icir real
+  turnover real
+  sample_days integer [not null]
+  indexes {
+    (dataset,version,start_date,end_date,horizon) [unique]
+  }
+}
+
+Table factor_quantile_returns {
+  id integer [pk]
+  evaluation integer [not null, ref: > factor_daily_evaluations.id]
+  bucket integer [not null]
+  n_stocks integer [not null]
+  mean_return real
+  indexes {
+    (evaluation,bucket) [unique]
+  }
+}
+
+Table factor_correlations {
+  id integer [pk]
+  dataset integer [not null, ref: > datasets.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  left_version integer [not null, ref: > factor_versions.id]
+  right_version integer [not null, ref: > factor_versions.id]
+  start_date text [not null]
+  end_date text [not null]
+  method text [not null]
+  correlation real [not null]
+  indexes {
+    (dataset,left_version,right_version,start_date,end_date,method) [unique]
+  }
+}
+
+Table filings {
+  id integer [pk]
+  company integer [not null, ref: > companies.id]
+  accession text [not null]
+  form text [not null]
+  period_end text [not null]
+  available_at text [not null]
+  url text [not null]
+  run integer [not null, ref: > pipeline_runs.id]
+  indexes {
+    (accession) [unique]
+  }
+}
+
+Table financial_facts {
+  id integer [pk]
+  filing integer [not null, ref: > filings.id]
+  taxonomy text [not null]
+  tag text [not null]
+  context_key text [not null]
+  period_start text
+  period_end text [not null]
+  unit text [not null]
+  amount text [not null]
+  indexes {
+    (filing,taxonomy,tag,context_key,unit) [unique]
+  }
+}
+
+Table financial_ratios {
+  id integer [pk]
+  filing integer [not null, ref: > filings.id]
+  prior_filing integer [ref: > filings.id]
+  metric text [not null]
+  version text [not null]
+  value real
+  available_at text [not null]
+  indexes {
+    (filing,metric,version) [unique]
+  }
+}
+
+Table news {
+  id integer [pk]
+  url text [not null]
+  title text [not null]
+  published_at text [not null]
+  source text [not null]
+  run integer [not null, ref: > pipeline_runs.id]
+  indexes {
+    (url) [unique]
+  }
+}
+
+Table news_companies {
+  id integer [pk]
+  article integer [not null, ref: > news.id]
+  company integer [not null, ref: > companies.id]
+  indexes {
+    (article,company) [unique]
+  }
+}
+
+Table alerts {
+  id integer [pk]
+  run integer [not null, ref: > pipeline_runs.id]
+  security integer [ref: > securities.id]
+  version integer [ref: > factor_versions.id]
+  rule text [not null]
+  triggered_at text [not null]
+  dedup_key text [not null]
+  evidence_json text [not null]
+  indexes {
+    (run,dedup_key) [unique]
+  }
+}
+
+Table conversations {
+  id integer [pk]
+  title text [not null]
+  created_at text [not null]
+}
+
+Table messages {
+  id integer [pk]
+  conversation integer [not null, ref: > conversations.id]
+  role text [not null]
+  body text [not null]
+  created_at text [not null]
+}
+
+Table agent_runs {
+  id integer [pk]
+  run integer [not null, ref: > pipeline_runs.id]
+  message integer [ref: > messages.id]
+  agent text [not null]
+  model text [not null]
+  prompt_version text [not null]
+  started_at text [not null]
+  status text [not null]
+}
+
+Table tool_calls {
+  id integer [pk]
+  agent_run integer [not null, ref: > agent_runs.id]
+  tool text [not null]
+  arguments_json text [not null]
+  result_ref text
+  called_at text [not null]
+  status text [not null]
+}
+
+Table agent_evaluations {
+  id integer [pk]
+  agent_run integer [not null, ref: > agent_runs.id]
+  criterion text [not null]
+  score real [not null]
+  notes text
+  evaluated_at text [not null]
+}
+
+Table daily_briefings {
+  id integer [pk]
+  agent_run integer [not null, ref: > agent_runs.id]
+  day text [not null]
+  revision integer [not null]
+  body text [not null]
+  evidence_json text [not null]
+  indexes {
+    (agent_run,day,revision) [unique]
+  }
+}
+
+Table research_proposals {
+  id integer [pk]
+  briefing integer [ref: > daily_briefings.id]
+  agent_run integer [not null, ref: > agent_runs.id]
+  hypothesis text [not null]
+  config_json text [not null]
+  status text [not null]
+  created_at text [not null]
+}
+
+Table experiments {
+  id integer [pk]
+  snapshot integer [not null, ref: > dataset_snapshots.id]
+  proposal integer [not null, ref: > research_proposals.id]
+  run integer [not null, ref: > pipeline_runs.id]
+  config_json text [not null]
+  code_ref text [not null]
+  status text [not null]
+  started_at text [not null]
+}
+
+Table experiment_results {
+  id integer [pk]
+  experiment integer [not null, ref: > experiments.id]
+  metric text [not null]
+  value real
+  details text
+  indexes {
+    (experiment,metric) [unique]
+  }
+}
+
+Table verified_findings {
+  id integer [pk]
+  result integer [not null, ref: > experiment_results.id]
+  conclusion text [not null]
+  verdict text [not null]
+  verified_at text [not null]
+}
+
+Table agent_memories {
+  id integer [pk]
+  finding integer [ref: > verified_findings.id]
+  message integer [ref: > messages.id]
+  kind text [not null]
+  body text [not null]
+  approved integer [not null]
+  created_at text [not null]
+}
+
+TableGroup Identity {
+  companies
+  securities
+  listings
+  universes
+  members
+}
+
+TableGroup Lineage {
+  datasets
+  pipeline_runs
+  dataset_snapshots
+  pipeline_watermarks
+  data_quality_issues
+}
+
+TableGroup Market {
+  trading_sessions
+  daily_prices
+  daily_price_revisions
+  corporate_actions
+  forward_returns
+}
+
+TableGroup Factors {
+  factor_definitions
+  factor_versions
+  factor_values
+  factor_daily_evaluations
+  factor_period_evaluations
+  factor_quantile_returns
+  factor_correlations
+}
+
+TableGroup Fundamentals {
+  filings
+  financial_facts
+  financial_ratios
+  news
+  news_companies
+  alerts
+}
+
+TableGroup Agents {
+  conversations
+  messages
+  agent_runs
+  tool_calls
+  agent_evaluations
+}
+
+TableGroup Research {
+  daily_briefings
+  research_proposals
+  experiments
+  experiment_results
+  verified_findings
+  agent_memories
+}
+

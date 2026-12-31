@@ -28,5 +28,7 @@ __pycache__/
 *.db-wal
 *.db-shm
 
-# Market data
-data/market/
+# Data
+data/
+
+.coverage
