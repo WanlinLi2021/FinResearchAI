@@ -5,17 +5,17 @@
 FinResearch AI helps an individual researcher answer three questions after the market closes. What changed today? Which signals have held up on unseen data? What should I investigate next?
 
 
-**Status** · In development · v1.0 is the product plan · Last reviewed 2026-12-30
+**Status** · In development · v1.0 is the product plan · Last reviewed 2026-12-31
 
-[Current implementation](#current-implementation) · [Local development](#local-development) · [Product scope](#product-scope) · [Architecture](#architecture) · [Research memory](#research-memory) · [Roadmap](#roadmap) · [Release checks](#release-checks)
+[Current implementation](#current-implementation) · [Local development](#local-development) · [Market data](#market-data) · [Product scope](#product-scope) · [Architecture](#architecture) · [Research memory](#research-memory) · [Roadmap](#roadmap) · [Release checks](#release-checks)
 
 ## Current implementation
 
-Baseline reviewed at [16360e6](https://github.com/WanlinLi2021/FinResearchAI/commit/16360e6d2879bc3a465341b26b1a4793965af0fa). The table describes code present at that revision. The roadmap tracks end-to-end delivery.
+The table covers the current development branch. The roadmap tracks end-to-end delivery.
 
 | Component | Available today | Next integration |
 | --- | --- | --- |
-| [Market ETL](market/pipeline.py) | Single-symbol Alpha Vantage OHLCV ingestion, local JSON snapshots, replay, validation and rejection reports | Isolate malformed rows, retain all-rejected reports and support batches |
+| [Market ETL](market/pipeline.py) | Yahoo Finance and Alpha Vantage daily prices, validation, snapshots and replay | Integrate the optional batch runner and verify trading calendars |
 | [Persistence](market/sqlite_repository.py) | Injectable repository and SQLite upserts keyed by symbol and trading date | Read-only market queries for MCP |
 | [S3 storage](market/s3_storage.py) | Conditional JSON uploads, SHA-256 metadata and duplicate checks | Connect raw snapshots and reports to the pipeline and expose upload status |
 | [MCP clients](mcp_clients/) and [servers](mcp_servers/) | Python stdio client, financial calculations, resources, prompts, search and demo financial statements | Connect real prices and factor results |
@@ -38,6 +38,7 @@ Run from the repository root. Python 3.12 is the development target.
 conda create -n finresearch python=3.12
 conda activate finresearch
 python -m pip install -r requirements.txt
+python -m pip install pandas requests yfinance
 ```
 
 The current requirements file covers the original MCP demo. Additional packages for AWS and agent development include the following. Compatible versions and a clean install still need verification.
@@ -50,14 +51,101 @@ python -m pytest tests -v
 
 For interactive tool inspection, run `npx -y @modelcontextprotocol/inspector` with Node.js available.
 
-Set `ALPHA_VANTAGE_API_KEY` for live prices and `OPENAI_API_KEY` for the agent. Keep credentials outside version control. Use a scoped AWS profile for separate live S3 tests.
+Set `OPENAI_API_KEY` for `python -m agents.run_agent`. Keep credentials outside version control. Use a scoped AWS profile for separate live S3 tests.
+
+## Market data
+
+Run commands from the repository root with the environment above active. For market data alone, install `python -m pip install pandas requests python-dotenv yfinance`. These commands write to local SQLite and JSON files. They require no AWS or OpenAI credentials.
+
+### Download one symbol
+
+Use Yahoo Finance for historical daily prices, adjusted closes, dividends and splits. No Alpha Vantage key is needed. Dates use **[start, end)**. The following command includes December 31, 2026 if the provider has published that session.
+
+```bash
+python -m market.pipeline --provider yahoo_finance --symbol AAPL \
+  --start-date 2022-01-01 --end-date 2027-01-01
+```
+
+For recent IBM daily prices, set `ALPHA_VANTAGE_API_KEY` in your local environment or untracked `.env` file. Omitting the provider uses the original Alpha Vantage snapshot format.
 
 ```bash
 python -m market.pipeline --symbol IBM
-# Replace the path with a matching snapshot from a previous run.
-python -m market.pipeline --symbol IBM --replay data/market/raw/IBM/RUN_ID.json
-python -m agents.run_agent
 ```
+
+For a bounded Alpha Vantage request, add `--provider alpha_vantage` and both date flags. The adapter checks whether the returned history spans the requested range. Use Yahoo Finance if the requested history exceeds that coverage. The current Alpha Vantage adapter leaves adjusted closes, dividends and splits null.
+
+**Choose one source per symbol and date.** SQLite keys rows by `(symbol, trade_date)`. A newer single-symbol load can replace another source’s values, including adjusted prices. Repeating a load updates matching keys without adding duplicates.
+
+### Download multiple symbols
+
+**Prerequisite:** The optional batch runner requires `market/batch_pipeline.py` from the batch patch. Check availability with `python -m market.batch_pipeline --help`. If the module is missing, use this shell loop from the repository root for a sequential backfill. It uses the single-symbol writer, so check existing sources first.
+
+```bash
+for ticker in AAPL MSFT NVDA AMD AVGO; do
+  python -m market.pipeline --provider yahoo_finance --symbol "$ticker" \
+    --start-date 2022-01-01 --end-date 2027-01-01 || echo "Failed $ticker" >&2
+done
+```
+
+With the batch runner installed, choose **one** of the following commands. The Yahoo-only `technology` preset contains AAPL, MSFT, NVDA, AMD and AVGO. Use `--symbols` to select your own list.
+
+```bash
+# Fixed five-year backfill
+python -m market.batch_pipeline --universe technology --workers 3 \
+  --start-date 2022-01-01 --end-date 2027-01-01
+
+# Rolling five-year backfill for selected symbols
+python -m market.batch_pipeline --symbols GOOGL META AMZN --years 5
+```
+
+Use one batch process per database. The default is three workers (range 1–8). Workers share a one-second interval between provider call starts. Wrapped download exceptions receive up to three attempts with one- and two-second waits. A failed symbol does not stop the rest. The batch refuses to overwrite another provider in the requested window. It exits with code 1 if any symbol fails.
+
+### Update daily and retry failures
+
+```bash
+python -m market.batch_pipeline --universe technology --incremental
+```
+
+The default window spans five years ending **before today in New York**. To include a completed session, set `--end-date` to the following day. Use either `--years` or `--start-date`. To keep a fixed historical baseline, pass the original start date on each run.
+
+For each symbol, the runner reads the latest stored date within the window and rechecks the previous seven calendar days plus that date. Changed or missing overlapping adjusted closes trigger a refresh of the requested window. New symbols and insufficient starting coverage also trigger a backfill. Older gaps and revisions outside the overlap can go undetected. Periodically rerun without `--incremental` and check against a trading calendar.
+
+Read the JSON path printed at batch completion. Check `failed`, then inspect each result’s `status`, `error` and `provider_calls`. Retry only failed symbols using the original dates, for example:
+
+```bash
+python -m market.batch_pipeline --symbols NVDA --workers 1 \
+  --start-date 2022-01-01 --end-date 2027-01-01
+```
+
+### Inspect outputs and replay offline
+
+| Local path | Contents |
+| --- | --- |
+| `data/market/market.db` | Daily prices in `daily_prices` |
+| `data/market/raw/IBM/<run_id>.json` | Legacy Alpha Vantage response snapshot |
+| `data/market/raw/AAPL/standardized/<run_id>.json` | Normalized provider records and rejection metadata |
+| `data/market/reports/<symbol>/<run_id>.json` | Rejected rows for a run |
+| `data/market/reports/batch/<timestamp>.json` | Batch summary and per-symbol results |
+
+Replace `RUN_ID` with the saved filename stem. Replay uses the original fetch timestamp and writes through the same SQLite upsert. Omit provider and date options.
+
+```bash
+python -m market.pipeline --symbol AAPL --replay data/market/raw/AAPL/standardized/RUN_ID.json
+```
+
+Run `sqlite3 data/market/market.db` and paste this query:
+
+```sql
+SELECT symbol, source, COUNT(*) AS rows_stored,
+       MIN(trade_date) AS first_day, MAX(trade_date) AS last_day,
+       COUNT(adj_close) AS adjusted_rows,
+       COUNT(dividend) AS dividend_events, COUNT(split_ratio) AS split_events
+FROM daily_prices
+GROUP BY symbol, source
+ORDER BY symbol, source;
+```
+
+Compare counts before and after repeating the same fixed window. With unchanged inputs, the stored count should remain stable. The pipeline’s `valid_rows` covers the current run, while `database_rows` counts the entire symbol history. Equal counts alone cannot establish that every trading session is present.
 
 ## Product scope
 
@@ -82,7 +170,7 @@ python -m agents.run_agent
 
 Historical coverage, adjustment quality, API quotas and storage rights must be checked before scaling. Label fixed present-day cohorts as exploratory when historical membership is unavailable.
 
-**First batch** · AAPL, MSFT, NVDA, AMD, INTC, QCOM, TXN, IBM, ORCL and ADBE. Validate IBM first. Expand with AVGO, MU, AMAT, LRCX, KLAC, ADI, MCHP, NXPI, ON, MPWR, CRM, NOW, INTU, CSCO, ANET, PANW, FTNT, CDNS, SNPS and ACN.
+**Planned research universe** · AAPL, MSFT, NVDA, AMD, INTC, QCOM, TXN, IBM, ORCL and ADBE. Validate IBM first. Expand with AVGO, MU, AMAT, LRCX, KLAC, ADI, MCHP, NXPI, ON, MPWR, CRM, NOW, INTU, CSCO, ANET, PANW, FTNT, CDNS, SNPS and ACN.
 
 Use 2022–2024 for development and 2025 for validation. Reserve unseen 2026 observations for a single final test. Exclude labels crossing split boundaries. If a period influenced selection, label it exploratory.
 
