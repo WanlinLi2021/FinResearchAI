@@ -16,6 +16,8 @@ class SQLiteMarketRepository:
         self,
         records: list[PriceBar],
         fetched_at: str,
+        *,
+        source: str = "alpha_vantage",
     ) -> int:
         """Save price records to SQLite."""
 
@@ -32,5 +34,6 @@ class SQLiteMarketRepository:
         return load_prices(
             db_path=self.db_path,
             rows=records,
+            source=source,
             fetched_at=fetched_at,
         )

@@ -5,7 +5,7 @@ import json
 import sqlite3
 import sys
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from time import perf_counter
 
@@ -20,7 +20,10 @@ from market.config import (
     validate_symbol,
 )
 
-from market.models import transform_daily
+import pandas as pd
+
+from market.providers.base import MarketDataProvider
+from market.models import transform_daily, transform_dataframe
 from market.storage import save_json
 
 from market.repository import MarketRepository
@@ -31,6 +34,9 @@ def run_pipeline(
     symbol: str,
     replay: Path | None = None,
     *,
+    provider: MarketDataProvider | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
     repository: MarketRepository | None = None,
 ) -> dict:
     """
@@ -57,11 +63,30 @@ def run_pipeline(
     # Step 1: Extract or replay market data
     # ------------------------------------------
 
+    source = "alpha_vantage"
+    frame = None
+    if replay is not None and provider is not None:
+        raise ValueError("Replay cannot use a live provider")
+    if provider is None and (start_date is not None or end_date is not None):
+        raise ValueError("Date arguments require a provider")
+
     if replay is None:
 
         print(f"[1/4] Fetching {symbol}")
 
-        payload = fetch_daily(symbol)
+        if provider is None:
+            payload = fetch_daily(symbol)
+        else:
+            if not start_date or not end_date or start_date >= end_date:
+                raise ValueError("Provide start_date < end_date")
+            source = provider.name
+            frame = provider.fetch_daily(symbol, start_date, end_date)
+            payload = frame.to_dict(orient="records")
+            for item in payload:
+                item["trade_date"] = item["trade_date"].isoformat()
+                for key, value in item.items():
+                    if pd.isna(value):
+                        item[key] = None
 
         now = datetime.now(timezone.utc)
 
@@ -70,13 +95,19 @@ def run_pipeline(
         run_id = now.strftime("%Y%m%dT%H%M%S%fZ")
 
         snapshot = {
-            "source": "alpha_vantage",
+            "source": source,
             "symbol": symbol,
             "fetched_at": fetched_at,
             "payload": payload,
         }
 
         raw_path = RAW_DIR / symbol / f"{run_id}.json"
+        if frame is not None:
+            snapshot.update(
+                format="daily-v1", rejected=frame.attrs.get("rejected", []),
+                start_date=start_date.isoformat(), end_date=end_date.isoformat(),
+            )
+            raw_path = raw_path.parent / "standardized" / raw_path.name
 
         save_json(raw_path, snapshot)
 
@@ -93,7 +124,11 @@ def run_pipeline(
         if snapshot["symbol"] != symbol:
             raise ValueError("Replay symbol mismatch")
 
-        if snapshot["source"] != "alpha_vantage":
+        source = snapshot["source"]
+        if snapshot.get("format") == "daily-v1":
+            frame = pd.DataFrame(snapshot["payload"])
+            frame.attrs["rejected"] = snapshot["rejected"]
+        elif "format" in snapshot or source != "alpha_vantage":
             raise ValueError("Unexpected data source")
 
         payload = snapshot["payload"]
@@ -106,16 +141,16 @@ def run_pipeline(
     # Step 2: Raw data snapshot
     # ------------------------------------------
 
-    print(f"[2/4] Raw snapshot: {raw_path}")
+    print(f"[2/4] Snapshot: {raw_path}")
 
     # ------------------------------------------
     # Step 3: Transform and validate data
     # ------------------------------------------
 
-    rows, rejected = transform_daily(
-        payload,
-        symbol,
-    )
+    if frame is None:
+        rows, rejected = transform_daily(payload, symbol)
+    else:
+        rows, rejected = transform_dataframe(frame, symbol)
 
     report_path = REPORT_DIR / symbol / f"{run_id}.json"
 
@@ -137,6 +172,7 @@ def run_pipeline(
 
     total = repository.save_prices(
         records=rows,
+        **({"source": source} if frame is not None else {}),
         fetched_at=fetched_at,
     )
 
@@ -156,7 +192,7 @@ def run_pipeline(
     result = PipelineResult(
         run_id=run_id,
         symbol=symbol,
-        source="alpha_vantage",
+        source=source,
         fetched_at=fetched_at,
         valid_rows=len(rows),
         rejected_rows=len(rejected),
@@ -184,13 +220,26 @@ def main() -> int:
         type=Path,
     )
 
+    parser.add_argument("--provider", choices=["alpha_vantage", "yahoo_finance"])
+    parser.add_argument("--start-date", type=date.fromisoformat)
+    parser.add_argument("--end-date", type=date.fromisoformat)
     args = parser.parse_args()
+    provider = None
+    if args.provider == "alpha_vantage":
+        from market.providers.alpha_vantage import AlphaVantageProvider
+        provider = AlphaVantageProvider()
+    elif args.provider == "yahoo_finance":
+        from market.providers.yahoo_finance import YahooFinanceProvider
+        provider = YahooFinanceProvider()
 
     try:
 
         result = run_pipeline(
             symbol=args.symbol,
             replay=args.replay,
+            provider=provider,
+            start_date=args.start_date,
+            end_date=args.end_date,
         )
 
         print(json.dumps(result, indent=2))
@@ -199,6 +248,7 @@ def main() -> int:
 
     except (
         MarketAPIError,
+        RuntimeError,
         ValueError,
         KeyError,
         TypeError,

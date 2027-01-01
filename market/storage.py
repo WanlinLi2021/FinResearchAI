@@ -52,10 +52,11 @@ INSERT INTO daily_prices (
     low,
     close,
     volume,
+    adj_close, dividend, split_ratio,
     source,
     fetched_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
 ON CONFLICT(symbol, trade_date)
 DO UPDATE SET
@@ -64,6 +65,9 @@ DO UPDATE SET
     low = excluded.low,
     close = excluded.close,
     volume = excluded.volume,
+    adj_close = excluded.adj_close,
+    dividend = excluded.dividend,
+    split_ratio = excluded.split_ratio,
     source = excluded.source,
     fetched_at = excluded.fetched_at
 
@@ -75,6 +79,8 @@ def load_prices(
     db_path: Path,
     rows: list[PriceBar],
     fetched_at: str,
+    *,
+    source: str = "alpha_vantage",
 ) -> int:
 
     if not rows:
@@ -83,24 +89,23 @@ def load_prices(
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     records = [
-    (
-        row.symbol,
-        row.trade_date,
-        row.open,
-        row.high,
-        row.low,
-        row.close,
-        row.volume,
-        "alpha_vantage",
-        fetched_at,
-    )
-    for row in rows
-]
+        (
+            row.symbol, row.trade_date, row.open, row.high, row.low,
+            row.close, row.volume, row.adj_close, row.dividend,
+            row.split_ratio, source, fetched_at,
+        )
+        for row in rows
+    ]
 
     with closing(sqlite3.connect(db_path)) as conn:
 
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(CREATE_TABLE_SQL)
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(daily_prices)")}
+            for field in ("adj_close", "dividend", "split_ratio"):
+                if field not in columns:
+                    conn.execute(f"ALTER TABLE daily_prices ADD COLUMN {field} REAL")
 
             conn.executemany(
                 UPSERT_SQL,
