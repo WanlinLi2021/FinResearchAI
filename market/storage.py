@@ -2,7 +2,6 @@ import json
 import sqlite3
 
 from contextlib import closing
-from dataclasses import astuple
 from pathlib import Path
 
 from market.models import PriceBar
@@ -84,9 +83,19 @@ def load_prices(
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     records = [
-        astuple(row) + ("alpha_vantage", fetched_at)
-        for row in rows
-    ]
+    (
+        row.symbol,
+        row.trade_date,
+        row.open,
+        row.high,
+        row.low,
+        row.close,
+        row.volume,
+        "alpha_vantage",
+        fetched_at,
+    )
+    for row in rows
+]
 
     with closing(sqlite3.connect(db_path)) as conn:
 
