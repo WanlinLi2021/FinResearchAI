@@ -39,7 +39,7 @@ async def main():
         "current ratio and return on equity."
     )
 
-    async with MultiServerClient() as client:
+    async with MultiServerClient(athena=os.getenv("ENABLE_ATHENA") == "1") as client:
 
         tools = await discover_langchain_tools(client)
 

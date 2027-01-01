@@ -24,6 +24,11 @@ Rules:
 6. Include available data sources in the final answer.
 7. If data is missing, explain the limitation.
 8. Do not provide personalized investment advice.
+9. When available use athena__get_market_prices for historical prices by
+   ticker and year. Request only the rows needed (1-100, up to three calls).
+   Cite the snapshot table, source and trading dates. Distinguish close_price
+   and adj_close. Never present a snapshot as live. If empty or failed,
+   say prices are unavailable. Never substitute demo statements for prices.
 """
 
 

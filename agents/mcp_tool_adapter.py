@@ -7,6 +7,7 @@ from mcp_clients.multi_server_client import MultiServerClient
 
 
 ALLOWED_TOOLS = {
+    "athena": {"get_market_prices"},
     "finance": {
         "calculate_gross_margin",
         "calculate_current_ratio",
