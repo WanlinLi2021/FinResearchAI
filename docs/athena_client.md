@@ -37,7 +37,6 @@ Restrict access to result files. The fixed templates are not an IAM boundary.
 
     python -m mcp_servers.athena_server
 
-Register only get_market_prices in the host allowlist after a live CLI check.
-Example arguments are {"symbol":"AAPL","year":2026,"limit":5}.
-Enforce a tool-call budget in the host. Each call starts a new query.
-The server is independent of the demo database server and does not auto-register.
+The custom MultiServerClient registers the server when enabled. Its adapter
+allows get_market_prices only. Follow the [agent quick start](athena_agent.md)
+for a complete invocation. Running the server by itself waits for stdio input.

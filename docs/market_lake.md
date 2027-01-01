@@ -45,3 +45,5 @@ Do not point a table at the parent of multiple snapshots, which duplicates histo
 Each new snapshot creates a distinct table when you run the DDL. Review old tables,
 objects and query results for retention costs. This lab does not schedule uploads,
 delete objects, or provide incremental partition replacement.
+
+See the [refresh checklist](refresh.md) for publication and rollback.
