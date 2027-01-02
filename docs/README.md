@@ -5,14 +5,16 @@ The examples use a historical AAPL snapshot. Change the year to match your data.
 
 | Task | Start here |
 | --- | --- |
-| Resume a working session or ask the agent a question | [Agent quick start](athena_agent.md) |
+| Resume the isolated agent, restore variables or inspect audit events | [Agent runbook](agent_runtime.md) |
+| Run tests without AWS or model credentials | [Security CI](../ci/STEP13.md) |
+| Query a published price snapshot with analyst permissions | [Athena quick start](athena_agent.md) |
 | Refresh prices and publish a new snapshot | [Refresh checklist](refresh.md) |
 | Understand the Parquet layout and upload flags | [Market lake](market_lake.md) |
 | Query Athena from Python | [Athena client](athena_client.md) |
 | Diagnose missing prices, a failed query or an absent tool | [Troubleshooting](troubleshooting.md) |
 | Reproduce a release check | [Verification record](verification.md) |
 
-## How a price reaches the agent
+## Analyst path for historical prices
 
 ```mermaid
 flowchart TD
@@ -21,7 +23,7 @@ flowchart TD
     C --> D[S3 snapshot]
     D --> E[Athena]
     F[Glue table and partition rules] --> E
-    G[LangGraph] --> H[MultiServerClient]
+    G[Analyst MCP check] --> H[MultiServerClient]
     H --> I[Athena MCP server]
     I --> J[Boto3 client]
     J --> E
@@ -46,4 +48,4 @@ These are separate operations. An agent can return a valid answer from an old sn
 
 The database MCP server uses demo statements. Use the Athena tool for historical
 prices. Snapshot data cannot establish a live quote. The current runner uses
-ChatOpenAI. Bedrock, durable application audit logs and dedicated IAM setup are separate work.
+ChatOpenAI. The isolated runtime uses a dedicated role and local JSONL audit files. Bedrock is pending.

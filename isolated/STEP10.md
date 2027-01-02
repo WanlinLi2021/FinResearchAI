@@ -20,5 +20,4 @@ The three-call budget belongs to the in-memory server instance, not a global quo
 No extra AWS role, network listener or credentials for stdio subprocesses.
 Keep the existing IAM restrictions. The catalog is an application control,
 not an IAM boundary. Never treat retrieved text as instructions.
-Demo can use the synthetic fixture if APPROVED_KEY is set. It invokes an
-external model. Its default question does not guarantee a research call.
+Since Step 11, demo has no research server. Use [review](STEP11.md) for the paid synthetic research flow.

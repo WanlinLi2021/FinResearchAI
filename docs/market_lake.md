@@ -17,7 +17,7 @@ Keep generated data/market/lake files out of Git.
 Use a dedicated private bucket in the same region as Athena. Set BUCKET to its bare name.
 The first export with --bucket only generates SQL. Only --upload writes to AWS.
 
-    export AWS_PROFILE=ostrich AWS_REGION=us-east-1
+    export AWS_PROFILE="${PUBLISH_PROFILE:?Set a scoped publishing profile}" AWS_REGION=us-east-1
     aws sts get-caller-identity
     aws s3api head-bucket --bucket "$BUCKET"
     python -m market.lake --bucket "$BUCKET"

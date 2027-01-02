@@ -5,7 +5,9 @@
 FinResearch AI helps an individual researcher answer three questions after the market closes. What changed today? Which signals have held up on unseen data? What should I investigate next?
 
 
-**Status** · In development · v1.0 is the product plan · Last reviewed 2026-12-31
+**Status** · In development · v1.0 is the product plan · Last reviewed 2027-01-01
+
+**Resume work** · [Isolated agent runbook](docs/agent_runtime.md) · [Market operations](docs/README.md) · [Security CI](ci/STEP13.md) · [Verification record](docs/verification.md)
 
 [Current implementation](#current-implementation) · [Local development](#local-development) · [Market data](#market-data) · [Product scope](#product-scope) · [Architecture](#architecture) · [Research memory](#research-memory) · [Roadmap](#roadmap) · [Release checks](#release-checks)
 
@@ -15,14 +17,20 @@ The table covers the current development branch. The roadmap tracks end-to-end d
 
 | Component | Available today | Next integration |
 | --- | --- | --- |
-| [Market ETL](market/pipeline.py) | Yahoo Finance and Alpha Vantage daily prices, validation, snapshots and replay | Integrate the optional batch runner and verify trading calendars |
+| [Market ETL](market/pipeline.py) | Yahoo Finance and Alpha Vantage daily prices, validation, snapshots and replay | Verify batch coverage and trading calendars |
 | [Persistence](market/sqlite_repository.py) | Injectable repository and SQLite upserts keyed by symbol and trading date | Read-only market queries for MCP |
 | [S3 storage](market/s3_storage.py) | Conditional JSON uploads, SHA-256 metadata and duplicate checks | Connect raw snapshots and reports to the pipeline and expose upload status |
-| [MCP clients](mcp_clients/) and [servers](mcp_servers/) | Python stdio client, financial calculations, resources, prompts, search and demo financial statements | Connect real prices and factor results |
+| [MCP clients](mcp_clients/) and [servers](mcp_servers/) | Python stdio client, financial calculations, resources, prompts, search and demo financial statements | Keep the analyst Athena path separate from the isolated research runtime |
 | [Agent](agents/run_agent.py) | LangGraph tool calling with a custom adapter and a separate official adapter implementation | Grounded research chat and scheduled research |
+| [Agent security](docs/agent_runtime.md) | STS role checks, restricted Docker runtime, approved research MCP and local review | Model-provider authorization |
+| [Audit](isolated/STEP12.md) | Local JSONL traces, latency and token estimates | Central retention and alerting |
+| [Security CI](ci/STEP13.md) | Six suites, Docker build and offline MCP smoke test | Maintain policy contracts when permissions change |
 | [Tests](tests/) | Financial calculations, repository, pipeline and S3 tests including Botocore Stubber | Clean-install and end-to-end regression tests |
 
-**Important distinction.** The existing database server reads sample statements from `financials.db`. The price pipeline writes to `market.db`. Running the agent does not yet query those prices. The current market CLI saves files locally. S3 integration is the next task.
+**Data paths.** The demo database serves synthetic statements from `financials.db`.
+The market pipeline writes `market.db`. [Publish a snapshot](docs/market_lake.md)
+to query historical prices through [Athena](docs/athena_agent.md). The isolated
+agent reads approved Markdown and has no direct Athena access.
 
 ### Separate prototype and schema
 
@@ -41,7 +49,7 @@ python -m pip install -r requirements.txt
 python -m pip install pandas requests yfinance
 ```
 
-The current requirements file covers the original MCP demo. Additional packages for AWS and agent development include the following. Compatible versions and a clean install still need verification.
+The current requirements file covers the original MCP demo. Additional packages for AWS and agent development include the following. For a clean Linux security test environment use [the pinned CI dependencies](ci/STEP13.md).
 
 ```bash
 python -m pip install boto3 openai langchain-openai langchain-core langgraph langchain-mcp-adapters
@@ -51,7 +59,9 @@ python -m pytest tests -v
 
 For interactive tool inspection, run `npx -y @modelcontextprotocol/inspector` with Node.js available.
 
-Set `OPENAI_API_KEY` for `python -m agents.run_agent`. Keep credentials outside version control. Use a scoped AWS profile for separate live S3 tests.
+Start with `python ci/security.py`. Follow the [runbook](docs/agent_runtime.md)
+for Docker and live checks. Direct `agents.run_agent` requires the expected AWS
+account, agent role and model key, and bypasses the host audit collector.
 
 ## Market data
 
@@ -242,7 +252,7 @@ Ingest new observations incrementally. For the pilot, recompute the full researc
 3. Update signals, settle eligible forward returns and refresh evaluation metrics. A rerun must not duplicate rows, alerts or journal entries.
 4. Run the daily assistant only after checking freshness and coverage. Mark incomplete runs and show missing inputs. Archive the briefing and proposals separately, including a reason when no new proposal is warranted.
 
-Use **EventBridge Scheduler, Lambda and CloudWatch** for scheduled work within runtime and budget constraints. A cloud job must read durable cloud data independently of local SQLite. Evaluate partitioned Parquet and Athena for shared analytics as volume grows.
+Use **EventBridge Scheduler, Lambda and CloudWatch** for scheduled work within runtime and budget constraints. A cloud job must read durable cloud data independently of local SQLite. Partitioned Parquet and Athena are available for manually published snapshots.
 
 ### Two agent workflows
 
@@ -271,7 +281,7 @@ The first prototype uses a read-only SQL evidence packet with dates and source I
 ### Write and retrieve
 
 1. **Archive.** After data quality checks, save a daily briefing and separate proposals in SQL. Track proposals through experiments, results and review. Allow supported, rejected and inconclusive outcomes. Retain the original evidence and revisions.
-2. **Publish selectively.** Export approved, redacted Markdown under `research/` in the private S3 bucket. Use separate prefixes for summaries, proposals, results, findings and approved insights. Keep external filings and news distinguishable from internal analysis.
+2. **Publish selectively.** Export approved, redacted Markdown under `finresearch/research/approved/` in the private S3 bucket. Use separate prefixes for summaries, proposals, results, findings and approved insights. Keep external filings and news distinguishable from internal analysis.
 3. **Index.** Pair each document with a `.metadata.json` sidecar containing document ID, type, revision, source ID, available time, factor version, universe, status and access scope. Trigger incremental synchronization with `StartIngestionJob`. Check completion and retrieval before marking a revision searchable.
 4. **Retrieve.** Filter by access scope, point-in-time availability and evidence status before generation. Recheck approval and supersession in SQL. Use relevant successes and failures as dynamic few-shot examples. Cite evidence IDs and distinguish retrieved ideas from measured results.
 5. **Correct.** Revoke outdated material in SQL immediately, update or remove its S3 object, sync again and test that stale content no longer appears. When retrieval fails, report the gap and use verified SQL evidence only.
@@ -282,12 +292,15 @@ This workflow updates external memory without retraining model weights. A propos
 
 ## Roadmap
 
+Security Steps 1–13 have a separate [verification record](docs/verification.md).
+Step 14 is the pending Bedrock integration. Step numbers and calendar days use separate sequences.
+
 Dates are planning targets. Check boxes only after demonstrating the stated outcome.
 
 ### M1 · Research MVP · 2027-01-05
 
 - [ ] **Dec 30 · D9** — Combine single-stock replay and ten-stock backfill. Record actual coverage, corporate actions, S3 reconciliation and retry gaps.
-- [ ] **Dec 31 · D10** — Exercise Bedrock Converse with Boto3, run the analyst and verifier, and export a structured briefing and proposal ready for later indexing.
+- [ ] **Deferred to Step 14 · original D10 target** — Exercise Bedrock Converse with Boto3, run the analyst and verifier, and export a structured briefing and proposal ready for later indexing.
 - [ ] **Jan 1–3 · D11–13** — Validate six factors, mature return labels and replay a daily update. Rerun the assistant on refreshed evidence.
 - [ ] **Jan 4 · D14** — Review commits, tests, sample outputs and redacted model usage. Distinguish mock tests from live Bedrock calls.
 - [ ] Run one ticker through ingestion, SQLite and S3. Replay the snapshot and verify idempotency.
@@ -315,6 +328,8 @@ Dates are planning targets. Check boxes only after demonstrating the stated outc
 - [ ] Verify repeatable setup, automated tests, deployment configuration and an end-to-end demonstration.
 
 ## Release checks
+
+- [x] **Security baseline.** [CI run 1](https://github.com/WanlinLi2021/FinResearchAI/actions/runs/53244817426) passed the regression suite, image build and offline smoke test at `d3d6d6d`. Recheck on each candidate.
 
 - [ ] **Data integrity.** A failed or repeated run is observable and recoverable. Replaying the same snapshot produces consistent results.
 - [ ] **Research integrity.** A historical evaluation excludes future disclosures and immature labels. Results identify the universe, horizon, sample size and assumptions.

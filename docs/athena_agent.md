@@ -10,7 +10,7 @@ region if needed. For an SSO profile with an expired session, run
 
 ```bash
 conda activate finresearch
-export AWS_PROFILE=ostrich AWS_REGION=us-east-1
+export AWS_PROFILE="${ANALYTICS_PROFILE:?Set a scoped analyst profile}" AWS_REGION=us-east-1
 export ATHENA_WORKGROUP=primary
 aws sts get-caller-identity
 aws glue get-tables --database-name finresearch --region "$AWS_REGION" \
@@ -40,8 +40,8 @@ Keep credentials outside Git. A Python .env file does not set variables in your 
 
 ## Test one boundary at a time
 
-Each live query can incur AWS charges. The final step also calls the configured LLM
-and shares tool output with it. Use approved data and a scoped profile.
+Live queries can incur AWS charges. Both checks below use a separate,
+authorized analytics profile and do not invoke a model.
 
 ```bash
 # 1. Boto3 only
@@ -51,15 +51,16 @@ python -m market.athena_client prices AAPL --year 2026 --limit 5
 # 2. stdio transport, tool discovery and one real query, without an LLM
 python -m mcp_clients.check_athena
 
-# 3. Four servers and the LangGraph agent. Requires OPENAI_API_KEY.
-ENABLE_ATHENA=1 python -m agents.run_agent \
-  "Use Athena for AAPL's last five trading sessions in 2026. Show dates, closes, source and table."
 ```
 
-Compare dates and close_price values across all three paths. Look for
-`athena__get_market_prices` in the trace. A fluent answer alone is insufficient.
-The standalone check uses AAPL in 2026 and fails on empty results. Use the CLI
-with a different ticker and year if your snapshot lacks that sample.
+Compare dates and close_price values across both paths. The standalone check
+uses AAPL in 2026 and fails on empty results. Use the CLI with another ticker
+and year if needed.
+
+The isolated agent role denies Athena and Glue. Setting ENABLE_ATHENA does
+not grant access, and the guarded Agent rejects developer identities. Keep
+Athena in the analyst process until a separately authorized integration exists.
+See the [agent runbook](agent_runtime.md).
 
 ## How routing works
 
@@ -75,6 +76,5 @@ instance allows three Athena attempts, including failed requests. The CLI expose
 query_id. The MCP response retains table, rows, scanned_bytes and engine_ms.
 Running the server module alone waits for an MCP host on stdin.
 
-The flag above applies to one command. Run without the flag or use
-`ENABLE_ATHENA=0` to return to the demo. The separate official adapter is outside
-this route. The allowlist and invocation budget do not enforce AWS permissions.
+The isolated check connects finance, search, database and in-memory research.
+The four servers in the analyst adapter example instead include Athena.

@@ -12,6 +12,26 @@ python -m pytest -q
 The focused tests use local fixtures, SDK stubs and a scripted model.
 They cannot establish real AWS permissions or model tool selection.
 
+## Agent security baseline · 2027-01-01
+
+[Push run 1](https://github.com/WanlinLi2021/FinResearchAI/actions/runs/53244817426)
+on `feature/agent-runtime-security`, commit `d3d6d6d4f5113f0c668162109ed98320a9c864b0`,
+completed successfully. The job passed dependency installation, security tests,
+the reviewed-context image build and the network-disabled smoke test.
+The six suite minima were 10 identity, 11 isolation, 7 MCP, 16 governance,
+6 audit and 6 policy contracts. Recheck [the manifest](../ci/security.py) after changes.
+
+| Repeat on each candidate | Keep as evidence |
+| --- | --- |
+| `python ci/security.py` | Commit, passing counts and skipped tests (expected zero) |
+| [CI workflow](../.github/workflows/security-regression.yml) | Run URL, commit and outcome |
+| [Live check](agent_runtime.md) | Private trace ID, approved read, expected denials and four MCP sessions |
+| Review refusal | Private trace, denied outcome and no model calls |
+| Future provider test | Model, region, mock or live, tool selection and usage |
+
+CI does not verify deployed permissions, live model access or branch protection.
+Keep private traces outside Git.
+
 ## Live acceptance record
 
 Copy this table into a private run log. The original local export had 10,132 rows
