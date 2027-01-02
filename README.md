@@ -1,19 +1,51 @@
 # FinResearch AI
 
-**Quantitative research and market monitoring with an AI research assistant**
+A Python project for validating stock price data and controlling which financial research documents an AI agent can read.
 
-FinResearch AI helps an individual researcher answer three questions after the market closes. What changed today? Which signals have held up on unseen data? What should I investigate next?
+**What works today** · Market data ETL, SQL queries over published snapshots, and a Docker-isolated LangGraph agent with restricted AWS access. The Amazon Bedrock adapter has offline tests. Live Nova Micro inference remains blocked by an account-level access error.
 
+[Run the security tests](#offline-security-tests) · [Market data](#market-data) · [Agent runbook](docs/agent_runtime.md) · [Verification record](docs/verification.md) · [Roadmap](#roadmap)
 
-**Status** · In development · v1.0 is the product plan · Last reviewed 2027-01-01
+## How access is separated
 
-**Resume work** · [Isolated agent runbook](docs/agent_runtime.md) · [Market operations](docs/README.md) · [Security CI](ci/STEP13.md) · [Verification record](docs/verification.md)
+An analyst can query historical prices through Athena. The isolated agent can retrieve approved research by document ID. It cannot browse the bucket or read the underlying price partitions.
 
-[Current implementation](#current-implementation) · [Local development](#local-development) · [Market data](#market-data) · [Product scope](#product-scope) · [Architecture](#architecture) · [Research memory](#research-memory) · [Roadmap](#roadmap) · [Release checks](#release-checks)
+```mermaid
+flowchart TD
+    A["Daily prices"] --> B["Validate and store in SQLite"]
+    B --> C["Publish partitioned Parquet to S3"]
+    C --> D["Glue Data Catalog and Athena"]
+    D --> E["Analyst queries"]
+    F["Launcher with temporary STS credentials"] --> G["Non-root Docker container"]
+    G --> H["LangGraph and tool policy checks"]
+    H --> I["Research MCP tool"]
+    I --> J["Approved S3 documents"]
+```
+
+## Evidence from development
+
+- **Data quality** · A 100-row IBM sample produced 99 accepted records and one rejection. The [pipeline](market/pipeline.py) separates validation from [SQLite writes](market/sqlite_repository.py).
+- **Live AWS checks** · All nine checks passed in a development run. The agent read an approved document. Requests for drafts, curated prices, Athena results and bucket listings were denied.
+- **Container check** · The isolated runtime connected to three local MCP servers for finance, search and database queries.
+- **Provider boundary** · The [provider adapter](agents/providers.py) builds Converse requests for Nova Micro. [Stubbed tests](tests/test_bedrock.py) check request handling without calling a live model.
+
+## Offline security tests
+
+In a clean Linux x86-64 environment with Python 3.12, run from the repository root. Dependency installation requires network access. The tests use no live AWS credentials.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r ci/security-requirements.txt
+python -m pip check
+python ci/security.py
+```
+
+The [GitHub Actions workflow](.github/workflows/security-regression.yml) also builds the Docker image and runs a smoke test with networking disabled. See the [CI guide](ci/STEP13.md) for platform notes.
 
 ## Current implementation
 
-The table covers the current development branch. The roadmap tracks end-to-end delivery.
+The table distinguishes working components from planned integrations.
 
 | Component | Available today | Next integration |
 | --- | --- | --- |
@@ -24,7 +56,7 @@ The table covers the current development branch. The roadmap tracks end-to-end d
 | [Agent](agents/run_agent.py) | LangGraph tool calling with a custom adapter and a separate official adapter implementation | Grounded research chat and scheduled research |
 | [Agent security](docs/agent_runtime.md) | STS role checks, restricted Docker runtime, approved research MCP and local review | Model-provider authorization |
 | [Audit](isolated/STEP12.md) | Local JSONL traces, latency and token estimates | Central retention and alerting |
-| [Security CI](ci/STEP13.md) | Six suites, Docker build and offline MCP smoke test | Maintain policy contracts when permissions change |
+| [Security CI](ci/STEP13.md) | Offline regression suites, Docker build and offline MCP smoke test | Maintain policy contracts when permissions change |
 | [Tests](tests/) | Financial calculations, repository, pipeline and S3 tests including Botocore Stubber | Clean-install and end-to-end regression tests |
 
 **Data paths.** The demo database serves synthetic statements from `financials.db`.
@@ -159,6 +191,8 @@ Compare counts before and after repeating the same fixed window. With unchanged 
 
 ## Product scope
 
+The following sections describe the proposed product. For working features, see [Current implementation](#current-implementation).
+
 ### A research session in v1.0
 
 > Alpha #6 moved into the top 5% today. Has it worked over five trading days in technology stocks? Did any company filings coincide with the move?
@@ -212,7 +246,7 @@ Prototype in **Streamlit + Plotly**. Keep calculations in reusable Python servic
 
 Start with in-app alerts. Record rule, threshold, observation, timestamp and evidence. Deduplicate repeated events, apply cooldowns and suppress market conclusions on stale inputs.
 
-## Architecture
+## Proposed architecture
 
 Target flow for v1.0. The current implementation table identifies the pieces already available.
 
@@ -263,11 +297,11 @@ Use **EventBridge Scheduler, Lambda and CloudWatch** for scheduled work within r
 
 ### Model integration
 
-The [provider factory](docs/bedrock.md) defaults to OpenAI and supports opt-in Nova Micro via Bedrock Converse in us-east-1. LangGraph controls execution, MCP exposes approved tools and Bedrock Converse supplies model inference. The design uses application-managed agents. Test each model’s tool support before enabling it.
+The [provider factory](docs/bedrock.md) defaults to OpenAI. The optional Nova Micro adapter targets Bedrock Converse in us-east-1. Live inference is pending verification. LangGraph controls execution and MCP exposes approved tools. The design uses application-managed agents. Test each model’s tool support before enabling it.
 
 The first prototype uses a read-only SQL evidence packet with dates and source IDs. A market analyst drafts an answer. A second model call reviews claims against that packet. Python independently checks numbers. On missing or conflicting evidence, return a qualified answer or flag the run for review. Record provider, model ID, region, latency, token usage, prompt version and redacted tool outcomes.
 
-## Research memory
+## Planned research memory
 
 **Design goal** · A researcher asking “Have we tested Alpha #6 in volatile markets?” should see the prior experiment, its limits and any negative result. A recurring hypothesis must never gain credibility simply because it appeared in many summaries.
 
@@ -297,7 +331,7 @@ Step 14 adds a Bedrock adapter. Live account acceptance and product milestones r
 
 Dates are planning targets. Check boxes only after demonstrating the stated outcome.
 
-### M1 · Research MVP · 2027-01-05
+### M1 · Research MVP
 
 - [ ] **Dec 30 · D9** — Combine single-stock replay and ten-stock backfill. Record actual coverage, corporate actions, S3 reconciliation and retry gaps.
 - [ ] **Deferred to Step 14 · original D10 target** — Exercise Bedrock Converse with Boto3, run the analyst and verifier, and export a structured briefing and proposal ready for later indexing.
@@ -308,13 +342,13 @@ Dates are planning targets. Check boxes only after demonstrating the stated outc
 - [ ] Verify six starter factors against small hand-calculated examples and compute initial Rank IC.
 - [ ] Answer a real factor query through MCP and reconcile the response with SQL. Add a simple Streamlit view if time permits.
 
-### M2 · Daily monitoring · 2027-01-17
+### M2 · Daily monitoring
 
 - [ ] Automate daily updates, failure reporting, replay and incremental factor calculations.
 - [ ] Validate the 30-stock panel and 20 candidates before expanding toward 80–150 stocks. Report unavailable inputs and limitations.
 - [ ] Deliver interactive factor charts, horizon comparisons, data quality indicators and deduplicated alerts.
 
-### M3 · Research assistant · 2027-01-25
+### M3 · Research assistant
 
 - [ ] Connect financial facts, filings and relevant news to stock views and evidence-backed chat.
 - [ ] Archive daily summaries and proposals. Retrieve prior research and distinguish hypotheses from verified results.
@@ -322,7 +356,7 @@ Dates are planning targets. Check boxes only after demonstrating the stated outc
 
 - [ ] Extend the D10 workflow with MCP tools, filtered knowledge retrieval, source verification and approved long-term memory. Test a rejected hypothesis and a superseded finding.
 
-### M4 · Web product · Jan 26–30, 2027
+### M4 · Web product
 
 - [ ] Expose shared research services through FastAPI and connect the web dashboard, chat and journal.
 - [ ] Verify repeatable setup, automated tests, deployment configuration and an end-to-end demonstration.
