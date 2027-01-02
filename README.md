@@ -263,7 +263,7 @@ Use **EventBridge Scheduler, Lambda and CloudWatch** for scheduled work within r
 
 ### Model integration
 
-Keep OpenAI available and add Amazon Bedrock through a configurable model factory. LangGraph controls execution, MCP exposes approved tools and Bedrock Converse supplies model inference. The design uses application-managed agents. Test each model’s tool support before enabling it.
+The [provider factory](docs/bedrock.md) defaults to OpenAI and supports opt-in Nova Micro via Bedrock Converse in us-east-1. LangGraph controls execution, MCP exposes approved tools and Bedrock Converse supplies model inference. The design uses application-managed agents. Test each model’s tool support before enabling it.
 
 The first prototype uses a read-only SQL evidence packet with dates and source IDs. A market analyst drafts an answer. A second model call reviews claims against that packet. Python independently checks numbers. On missing or conflicting evidence, return a qualified answer or flag the run for review. Record provider, model ID, region, latency, token usage, prompt version and redacted tool outcomes.
 
@@ -293,7 +293,7 @@ This workflow updates external memory without retraining model weights. A propos
 ## Roadmap
 
 Security Steps 1–13 have a separate [verification record](docs/verification.md).
-Step 14 is the pending Bedrock integration. Step numbers and calendar days use separate sequences.
+Step 14 adds a Bedrock adapter. Live account acceptance and product milestones require separate evidence. Step numbers and calendar days use separate sequences.
 
 Dates are planning targets. Check boxes only after demonstrating the stated outcome.
 

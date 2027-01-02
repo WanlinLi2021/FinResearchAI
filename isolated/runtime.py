@@ -22,6 +22,10 @@ def main():
     account = request["account"]
     os.environ["FINRESEARCH_ACCOUNT_ID"] = account
     boto3.setup_default_session(region_name=request["region"], **request["credentials"])
+    if request["mode"] == "bedrock-probe":
+        from agents.providers import probe
+        asyncio.run(probe(request.get("guardrail")))
+        return
     read = make_reader(boto3.DEFAULT_SESSION, account, request["bucket"])
     print("PASS | Verified temporary agent identity")
     from mcp_servers.research_server import build_server
@@ -29,9 +33,11 @@ def main():
                 if "key" in request else None)
     if request["mode"] in {"demo", "review"}:
         from agents.run_agent import main as run
-        os.environ["OPENAI_API_KEY"] = request["api_key"]
+        if request["provider"] == "openai":
+            os.environ["OPENAI_API_KEY"] = request["api_key"]
         approved = "security_test" if request["mode"] == "review" else None
-        asyncio.run(run(research=research if approved else None, approved_id=approved))
+        asyncio.run(run(research=research if approved else None, approved_id=approved,
+                        provider=request["provider"], guardrail=request.get("guardrail")))
         return
     if request["mode"] == "research":
         from mcp_clients.multi_server_client import MultiServerClient

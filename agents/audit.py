@@ -13,7 +13,7 @@ STATES = set("started allowed denied ok error blocked unavailable".split())
 REASONS = set(("approval_required invalid_arguments tool_budget invalid_size_or_type "
                "sensitive_data instruction_pattern personal_or_control_data tool_denied "
                "tool_failed invalid_model_call untrusted_tool_set rate_limit recursion "
-               "timeout cancelled failure").split())
+               "bedrock_denied bedrock_error bedrock_filter incomplete_response bedrock_validation timeout cancelled failure").split())
 TOOLS = set(("research__read_approved_research athena__get_market_prices "
              "finance__calculate_gross_margin finance__calculate_current_ratio "
              "finance__calculate_roe database__list_companies "
@@ -21,10 +21,12 @@ TOOLS = set(("research__read_approved_research athena__get_market_prices "
 
 
 def clean(event, status, *, reason=None, tool=None, elapsed_ms=None,
-          input_tokens=None, output_tokens=None):
+          input_tokens=None, output_tokens=None, provider=None):
     if event not in EVENTS or status not in STATES:
         raise ValueError("Invalid event")
     row = dict(event=event, status=status)
+    if provider in ("openai", "bedrock"):
+        row["provider"] = provider
     if reason is not None:
         row["reason"] = reason if reason in REASONS else "failure"
     if tool in TOOLS:
@@ -55,7 +57,9 @@ def span(event, tool=None):
         yield details
     except BaseException as exc:
         code = str(exc) if type(exc).__name__ == "Blocked" else None
-        reason = code or {"TimeoutError": "timeout", "RateLimitError": "rate_limit",
+        if type(exc) is RuntimeError and str(exc) in REASONS:
+            details["reason"] = str(exc)
+        reason = details.get("reason") or code or {"TimeoutError": "timeout", "RateLimitError": "rate_limit",
                           "CancelledError": "cancelled"}.get(type(exc).__name__, "failure")
         details.update(status="blocked" if code else "error", reason=reason)
         raise

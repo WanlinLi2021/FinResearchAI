@@ -46,7 +46,7 @@ def test_sensitive_operations_denied():
 
 
 def test_build_inputs():
-    expected = set("""agents/audit.py agents/governance.py agents/aws_identity.py
+    expected = set("""agents/providers.py agents/audit.py agents/governance.py agents/aws_identity.py
     agents/research_store.py agents/run_agent.py agents/financial_agent.py
     agents/mcp_tool_adapter.py mcp_clients/multi_server_client.py
     mcp_servers/research_server.py mcp_servers/finance_server.py

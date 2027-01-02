@@ -16,7 +16,7 @@ from isolated.audit_log import trace, relay
 from agents.aws_identity import verify_agent_identity
 
 IMAGE = "finresearch-agent:local"
-FILES = """agents/audit.py agents/governance.py agents/aws_identity.py agents/research_store.py agents/run_agent.py
+FILES = """agents/providers.py agents/audit.py agents/governance.py agents/aws_identity.py agents/research_store.py agents/run_agent.py
 agents/financial_agent.py agents/mcp_tool_adapter.py mcp_clients/multi_server_client.py
 mcp_servers/research_server.py mcp_servers/finance_server.py mcp_servers/database_server.py mcp_servers/search_server.py
 scripts/init_database.py isolated/runtime.py isolated/Dockerfile""".split()
@@ -38,26 +38,38 @@ def payload(mode):
     region = os.environ["AWS_REGION"]
     role = f"arn:aws:iam::{account}:role/finresearch-agent"
     request = dict(mode=mode, region=region, account=account, bucket=os.environ["BUCKET_NAME"])
-    if mode != "demo" or os.getenv("APPROVED_KEY"):
+    provider = "bedrock" if mode == "bedrock-probe" else os.getenv("FINRESEARCH_PROVIDER", "openai")
+    if mode in {"demo", "review", "bedrock-probe"}:
+        if provider not in {"openai", "bedrock"}:
+            raise ValueError("Invalid FINRESEARCH_PROVIDER")
+        request["provider"] = provider
+        if provider == "bedrock":
+            from agents.providers import guardrail_config
+            request["guardrail"] = guardrail_config(os.getenv("BEDROCK_GUARDRAIL_ID"),
+                                                    os.getenv("BEDROCK_GUARDRAIL_VERSION"))
+        elif "BEDROCK_GUARDRAIL_ID" in os.environ or "BEDROCK_GUARDRAIL_VERSION" in os.environ:
+            raise ValueError("Unset Bedrock guardrail settings before choosing OpenAI")
+    if mode in {"research", "review", "check"}:
         request["key"] = os.environ["APPROVED_KEY"]
     if mode == "review":
         if not sys.stdin.isatty():
             emit("approval", "denied")
             raise SystemExit("Interactive review required")
-        print("One read of synthetic security_test. Send evidence to OpenAI. API charges apply.")
+        print("One synthetic security_test read. Evidence goes to",
+              "Amazon Bedrock (us-east-1)" if provider == "bedrock" else "OpenAI",
+              "and API charges apply.")
         if input("Type APPROVE security_test to continue: ") != "APPROVE security_test":
             emit("approval", "denied")
             raise SystemExit("Denied before STS and model invocation")
         emit("approval", "allowed", tool="research__read_approved_research")
-        request["api_key"] = os.environ["OPENAI_API_KEY"]
     elif mode == "research":
         if os.getenv("RESEARCH_CATALOG"):
             request["catalog"] = json.loads(Path(os.environ["RESEARCH_CATALOG"]).read_text())
         request["document_id"] = os.getenv("DOCUMENT_ID", "security_test")
-    elif mode == "demo":
-        request["api_key"] = os.environ["OPENAI_API_KEY"]
-    elif mode != "check":
+    elif mode not in {"check", "demo", "bedrock-probe"}:
         raise ValueError("Unknown mode")
+    if mode in {"demo", "review"} and provider == "openai":
+        request["api_key"] = os.environ["OPENAI_API_KEY"]
     sts = boto3.Session(profile_name="ostrich", region_name=region).client("sts")
     if sts.get_caller_identity()["Arn"] != f"arn:aws:iam::{account}:user/ostrich":
         raise RuntimeError("Unexpected launcher identity")
@@ -74,7 +86,7 @@ def payload(mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["build", "check", "demo", "research", "review"])
+    parser.add_argument("mode", choices=["build", "check", "demo", "research", "review", "bedrock-probe"])
     mode = parser.parse_args().mode
     if mode == "build":
         subprocess.run(["docker", "build", "-f", "isolated/Dockerfile", "-t", IMAGE, "-"],

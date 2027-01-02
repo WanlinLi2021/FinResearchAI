@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = {"agent_identity": 10, "isolated_runtime": 11, "research_mcp": 7,
-          "governance": 16, "audit": 6, "security_contract": 6}
+          "governance": 16, "audit": 6, "security_contract": 6, "bedrock": 21}
 
 
 def main():

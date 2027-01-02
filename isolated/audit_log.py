@@ -74,6 +74,7 @@ def summary(rows, rates=None):
     denied = any(r["event"] == "approval" and r["status"] == "denied" for r in rows)
     return dict(trace_id=last["trace_id"], mode=last["mode"],
                 outcome="denied" if denied else last["status"] if last["event"]=="run" and last["status"]!="started" else "incomplete",
+                providers=sorted({r["provider"] for r in models if "provider" in r}),
                 model_calls=len(models), input_tokens=totals[0], output_tokens=totals[1],
                 estimated_usd=estimate)
 
@@ -92,5 +93,5 @@ if __name__ == "__main__":
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     for r in rows:
         print(r["timestamp"], r["event"], r["status"], r.get("tool",""),
-              r.get("reason",""), r.get("elapsed_ms",""), "ms" if "elapsed_ms" in r else "")
+              r.get("provider",""), r.get("reason",""), r.get("elapsed_ms",""), "ms" if "elapsed_ms" in r else "")
     print(json.dumps(summary(rows, args.rates), indent=2))

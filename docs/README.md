@@ -48,4 +48,4 @@ These are separate operations. An agent can return a valid answer from an old sn
 
 The database MCP server uses demo statements. Use the Athena tool for historical
 prices. Snapshot data cannot establish a live quote. The current runner uses
-ChatOpenAI. The isolated runtime uses a dedicated role and local JSONL audit files. Bedrock is pending.
+ChatOpenAI. The isolated runtime uses a dedicated role and local JSONL audit files. See [Bedrock](bedrock.md) for the optional Nova Micro provider.

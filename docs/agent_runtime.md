@@ -9,13 +9,13 @@ The developer machine, local Docker daemon, image and source must be trusted.
 
 | Command | What it checks or does | External access |
 | --- | --- | --- |
-| `python ci/security.py` | Six suites, minimum 56 passes, no skips | Mock AWS and model. No Docker needed |
+| `python ci/security.py` | Seven suites, minimum 77 passes, no skips | Mock AWS and model. No Docker needed |
 | `python -m isolated.launch build` | Build the local image from the reviewed file list | Downloads dependencies and image layers |
 | [CI container smoke test](../ci/STEP13.md) | Four MCP sessions and policy probes | Network disabled during smoke test |
 | `python -m isolated.launch check` | Live identity, denied listing, approved fixture, rejection probes and four MCP sessions | AWS, no LLM |
 | `python -m isolated.launch research` | Operator lookup of one ID, metadata only | AWS, no LLM |
-| `python -m isolated.launch demo` | Synthetic financial analysis with finance, search and database | AWS and paid OpenAI, no research server |
-| `python -m isolated.launch review` | Host requests approval for one synthetic research read | On approval, AWS and paid OpenAI |
+| `python -m isolated.launch demo` | Synthetic financial analysis with finance, search and database | AWS and paid selected provider, no research server |
+| `python -m isolated.launch review` | Host requests approval for one synthetic research read | On approval, AWS and paid selected provider |
 | `python -m isolated.audit_log` | Read latest local trace | Local only |
 
 Live AWS requests can incur charges. For a quick regression check use the first row.
@@ -155,12 +155,10 @@ to the filename stem. Trace IDs also appear in STS session names as
 - Keep logs private. Terminal output and third-party tracing have separate exposure.
   See [audit scope](../isolated/STEP12.md) for retention and failure limitations.
 
-## Before enabling Bedrock
+## Optional provider
 
-Keep this baseline reproducible. Record the chosen model or inference profile,
-region, invocation method, data-sharing approval and pricing source. Review
-the exact IAM changes alongside the single-Allow contract in
-[test_security_contract.py](../tests/test_security_contract.py). Retain the S3,
-IAM and Athena denials. Test provider switching and denied access with mocks
-before an opt-in live invocation. Record those results separately. Bedrock,
-centralized logging and production reviewer authentication remain future work.
+[Bedrock runbook](bedrock.md) covers preview, explicit role changes, opt-in inference,
+guardrails and rollback. OpenAI remains the default. With FINRESEARCH_PROVIDER=bedrock,
+review sends only the synthetic example to Nova Micro in us-east-1 and requires
+no OpenAI key. The live probe always targets Bedrock. Hosted audit retention
+and production reviewer authentication remain future work.

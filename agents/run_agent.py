@@ -6,7 +6,7 @@ import sys
 
 from openai import RateLimitError
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
+from agents.providers import create_model
 from langchain_core.messages import HumanMessage
 from langgraph.errors import GraphRecursionError
 
@@ -19,25 +19,12 @@ from agents.financial_agent import build_financial_agent
 from agents.governance import Blocked
 
 
-async def main(research=None, *, approved_id=None):
+async def main(research=None, *, approved_id=None, provider="openai", guardrail=None):
 
     load_dotenv()
     check_runtime()
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError(
-            "OPENAI_API_KEY is not configured."
-        )
-
-    model = ChatOpenAI(
-        model=os.getenv(
-            "OPENAI_MODEL",
-            "gpt-4.1-mini"
-        ),
-        temperature=0,
-        timeout=30,
-        max_retries=1
-    )
+    model = create_model(provider, guardrail=guardrail)
 
     question = " ".join(sys.argv[1:]) or (
         "Analyze the financial health of DemoTech "

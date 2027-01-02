@@ -58,7 +58,12 @@ def build_financial_agent(model, tools, *, approved_id=None):
             *state["messages"]
         ]
 
+        if getattr(model, "provider", None) == "bedrock" and sum(
+                item.type == "ai" for item in state["messages"]) >= 4:
+            with span("preflight"):
+                raise Blocked("tool_budget")
         with span("model") as metrics:
+            metrics["provider"] = getattr(model, "provider", "openai")
             response = await model_with_tools.ainvoke(messages)
             usage = getattr(response, "usage_metadata", None) or {}
             for field in ("input_tokens", "output_tokens"):
