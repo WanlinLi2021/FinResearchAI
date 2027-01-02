@@ -12,6 +12,8 @@ class MarketRepository(Protocol):
         self,
         records: list[PriceBar],
         fetched_at: str,
+        *,
+        source: str = "alpha_vantage",
     ) -> int:
         """
         Persist validated price records for a single symbol.

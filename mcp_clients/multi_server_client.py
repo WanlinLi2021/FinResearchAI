@@ -2,6 +2,7 @@
 import asyncio
 import json
 import sys
+import os
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -20,7 +21,12 @@ SERVER_CONFIGS = {
 
 class MultiServerClient:
 
-    def __init__(self):
+    def __init__(self, *, athena=False, athena_only=False, research=None):
+        self.research = research
+        self.servers = {} if athena_only else dict(SERVER_CONFIGS)
+        self.athena_calls = 0
+        if athena or athena_only:
+            self.servers["athena"] = "athena_server.py"
         self.sessions = {}
         self.exit_stack = AsyncExitStack()
 
@@ -28,9 +34,14 @@ class MultiServerClient:
         await self.exit_stack.__aenter__()
 
         try:
-            for name, filename in SERVER_CONFIGS.items():
+            for name, filename in self.servers.items():
                 await self.connect(name, filename)
 
+            if self.research is not None:
+                from mcp.shared.memory import create_connected_server_and_client_session
+                self.sessions["research"] = await self.exit_stack.enter_async_context(
+                    create_connected_server_and_client_session(self.research)
+                )
             return self
 
         except BaseException:
@@ -58,6 +69,20 @@ class MultiServerClient:
             command=sys.executable,
             args=[str(server_path)]
         )
+
+        if name == "athena":
+            keys = (
+                "AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
+                "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+                "ATHENA_TABLE", "ATHENA_WORKGROUP", "ATHENA_OUTPUT",
+                "FINRESEARCH_BUCKET", "BUCKET",
+            )
+            parameters = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "mcp_servers.athena_server"],
+                cwd=str(PROJECT_ROOT),
+                env={k: os.environ[k] for k in keys if k in os.environ},
+            )
 
         read, write = await self.exit_stack.enter_async_context(
             stdio_client(parameters)
@@ -91,6 +116,37 @@ class MultiServerClient:
 
         if server not in self.sessions:
             raise ValueError(f"Unknown server: {server}")
+
+        if server == "research":
+            if (tool != "read_approved_research" or not isinstance(arguments, dict)
+                    or set(arguments) != {"document_id"}
+                    or not isinstance(arguments["document_id"], str)):
+                return {"error": "unavailable"}
+            try:
+                result = await self.sessions[server].call_tool(tool, arguments=arguments)
+                if result.isError:
+                    return {"error": "unavailable"}
+                data = result.structuredContent or json.loads(result.content[0].text)
+                return data.get("result", data)
+            except Exception:
+                return {"error": "unavailable"}
+
+        if server == "athena":
+            if tool != "get_market_prices" or self.athena_calls >= 3:
+                raise ValueError("Athena tool unavailable or three-call budget exhausted")
+            self.athena_calls += 1
+            try:
+                result = await self.sessions[server].call_tool(tool, arguments=arguments or {})
+            except Exception:
+                raise RuntimeError("Athena transport failure") from None
+            if result.isError:
+                raise RuntimeError("Athena lookup failed. Check the CLI and AWS configuration.")
+            data = result.structuredContent
+            if data is None:
+                data = json.loads(result.content[0].text)
+            if set(data) == {"result"}:
+                data = data["result"]
+            return {k: data[k] for k in ("table", "rows", "scanned_bytes", "engine_ms")}
 
         result = await self.sessions[server].call_tool(
             tool,

@@ -1,37 +1,30 @@
 
 import asyncio
+
 import os
 import sys
 
 from openai import RateLimitError
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
+from agents.providers import create_model
 from langchain_core.messages import HumanMessage
 from langgraph.errors import GraphRecursionError
 
 from mcp_clients.multi_server_client import MultiServerClient
 from agents.mcp_tool_adapter import discover_langchain_tools
+from agents.aws_identity import check_runtime
 from agents.financial_agent import build_financial_agent
 
 
-async def main():
+from agents.governance import Blocked
+
+
+async def main(research=None, *, approved_id=None, provider="openai", guardrail=None):
 
     load_dotenv()
+    check_runtime()
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError(
-            "OPENAI_API_KEY is not configured."
-        )
-
-    model = ChatOpenAI(
-        model=os.getenv(
-            "OPENAI_MODEL",
-            "gpt-4.1-mini"
-        ),
-        temperature=0,
-        timeout=30,
-        max_retries=1
-    )
+    model = create_model(provider, guardrail=guardrail)
 
     question = " ".join(sys.argv[1:]) or (
         "Analyze the financial health of DemoTech "
@@ -39,13 +32,17 @@ async def main():
         "current ratio and return on equity."
     )
 
-    async with MultiServerClient() as client:
+    if approved_id == "security_test":
+        question = ("Read approved document security_test once, state its classification "
+                    "and cite its research:// source. Identify it as synthetic.")
+
+    async with MultiServerClient(research=research, athena=os.getenv("ENABLE_ATHENA") == "1") as client:
 
         tools = await discover_langchain_tools(client)
 
         agent = build_financial_agent(
             model,
-            tools
+            tools, approved_id=approved_id
         )
 
         try:
@@ -60,9 +57,12 @@ async def main():
                 }
             )
 
+        except Blocked as exc:
+            print(f"BLOCKED | {exc}")
+            raise SystemExit(2) from None
         except GraphRecursionError:
             print("Agent exceeded the workflow step limit.")
-            return
+            raise SystemExit(3) from None
 
         except RateLimitError as exc:
             print("\n--- LLM API Error ---")
@@ -74,7 +74,7 @@ async def main():
                 print("API rate limit exceeded.")
                 print("Please check your quota and request limits.")
 
-            return
+            raise SystemExit(4) from None
 
         print("\n--- Agent Execution Trace ---")
 
@@ -83,13 +83,14 @@ async def main():
             print(f"\nMessage Type: {message.type}")
 
             if getattr(message, "tool_calls", None):
-                print("Tool Calls:", message.tool_calls)
+                print("Tool Calls:", [call["name"] for call in message.tool_calls])
 
             elif message.type == "tool":
-                print("Tool Result:", message.content)
+                print("Tool Result: [omitted]")
 
         print("\n--- Final Answer ---")
-        print(result["messages"][-1].content)
+        for line in result["messages"][-1].content.splitlines():
+            print("  " + line)
 
 
 if __name__ == "__main__":

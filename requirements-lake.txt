@@ -1,0 +1,3 @@
+pyarrow>=17
+boto3>=1.36
+python-dotenv>=1
