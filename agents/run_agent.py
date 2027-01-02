@@ -11,12 +11,14 @@ from langgraph.errors import GraphRecursionError
 
 from mcp_clients.multi_server_client import MultiServerClient
 from agents.mcp_tool_adapter import discover_langchain_tools
+from agents.aws_identity import check_runtime
 from agents.financial_agent import build_financial_agent
 
 
 async def main():
 
     load_dotenv()
+    check_runtime()
 
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError(

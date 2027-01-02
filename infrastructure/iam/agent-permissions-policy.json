@@ -1,0 +1,58 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "AllowReadApprovedResearchOnly",
+            "Effect": "Allow",
+            "Action": "s3:GetObject",
+            "Resource": "arn:aws:s3:::<BUCKET_NAME>/finresearch/research/approved/*"
+        },
+        {
+            "Sid": "DenyReadingOutsideApprovedResearch",
+            "Effect": "Deny",
+            "Action": [
+                "s3:GetObject",
+                "s3:GetObjectVersion"
+            ],
+            "NotResource": "arn:aws:s3:::<BUCKET_NAME>/finresearch/research/approved/*"
+        },
+        {
+            "Sid": "DenyS3DataModification",
+            "Effect": "Deny",
+            "Action": [
+                "s3:PutObject*",
+                "s3:DeleteObject*",
+                "s3:RestoreObject",
+                "s3:AbortMultipartUpload"
+            ],
+            "Resource": "*"
+        },
+        {
+            "Sid": "DenyS3Enumeration",
+            "Effect": "Deny",
+            "Action": [
+                "s3:ListBucket*",
+                "s3:ListAllMyBuckets"
+            ],
+            "Resource": "*"
+        },
+        {
+            "Sid": "DenyIdentityAdministration",
+            "Effect": "Deny",
+            "Action": [
+                "iam:*",
+                "sts:AssumeRole"
+            ],
+            "Resource": "*"
+        },
+        {
+            "Sid": "DenyDirectAnalyticsAccess",
+            "Effect": "Deny",
+            "Action": [
+                "athena:*",
+                "glue:*"
+            ],
+            "Resource": "*"
+        }
+    ]
+}
