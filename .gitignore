@@ -1,42 +1,67 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.coverage
-htmlcov/
-
+# ==========================================
 # Python environments
+# ==========================================
 .venv/
 venv/
 .conda/
 
-# Python cache
+# Python cache and build artifacts
 __pycache__/
-*.pyc
-.pytest_cache/
+*.py[cod]
+*.egg-info/
+build/
+dist/
 
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+
+# ==========================================
 # Credentials and secrets
+# ==========================================
 .env
 .env.*
 !.env.example
 .aws/
 *.pem
 *.key
+*.p12
+*.pfx
 
-# macOS
+# ==========================================
+# Operating system and IDE
+# ==========================================
 .DS_Store
-
-# IDE
 .vscode/
+.idea/
 
-# Database
+# ==========================================
+# Local databases
+# ==========================================
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
 
-# Data
+# ==========================================
+# Local data and runtime artifacts
+# ==========================================
 data/
+*.log
+logs/
+artifacts/
+local_audit/
 
-.coverage
+# ==========================================
+# Jupyter Notebook
+# ==========================================
+.ipynb_checkpoints/
