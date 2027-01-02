@@ -21,7 +21,8 @@ SERVER_CONFIGS = {
 
 class MultiServerClient:
 
-    def __init__(self, *, athena=False, athena_only=False):
+    def __init__(self, *, athena=False, athena_only=False, research=None):
+        self.research = research
         self.servers = {} if athena_only else dict(SERVER_CONFIGS)
         self.athena_calls = 0
         if athena or athena_only:
@@ -36,6 +37,11 @@ class MultiServerClient:
             for name, filename in self.servers.items():
                 await self.connect(name, filename)
 
+            if self.research is not None:
+                from mcp.shared.memory import create_connected_server_and_client_session
+                self.sessions["research"] = await self.exit_stack.enter_async_context(
+                    create_connected_server_and_client_session(self.research)
+                )
             return self
 
         except BaseException:
@@ -110,6 +116,20 @@ class MultiServerClient:
 
         if server not in self.sessions:
             raise ValueError(f"Unknown server: {server}")
+
+        if server == "research":
+            if (tool != "read_approved_research" or not isinstance(arguments, dict)
+                    or set(arguments) != {"document_id"}
+                    or not isinstance(arguments["document_id"], str)):
+                return {"error": "unavailable"}
+            try:
+                result = await self.sessions[server].call_tool(tool, arguments=arguments)
+                if result.isError:
+                    return {"error": "unavailable"}
+                data = result.structuredContent or json.loads(result.content[0].text)
+                return data.get("result", data)
+            except Exception:
+                return {"error": "unavailable"}
 
         if server == "athena":
             if tool != "get_market_prices" or self.athena_calls >= 3:

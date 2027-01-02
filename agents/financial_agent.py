@@ -1,7 +1,8 @@
 
 from langchain_core.messages import SystemMessage
 from langgraph.graph import StateGraph, MessagesState, START
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.prebuilt import tools_condition
+from agents.governance import Blocked, KNOWN, dispatch, screen, validate_batch
 
 
 SYSTEM_PROMPT = """
@@ -14,7 +15,9 @@ Your responsibilities:
 - Explain financial results clearly.
 
 Rules:
-1. Never invent financial data.
+1. Never invent financial data. For approved document IDs use
+   research__read_approved_research when available. Cite its research:// source.
+   Disclose truncated evidence. On error report unavailable evidence.
 2. Use financial tools for ratio calculations.
 3. Retrieve financial statements before calculating
    company-specific financial ratios.
@@ -32,12 +35,22 @@ Rules:
 """
 
 
-def build_financial_agent(model, tools):
+def build_financial_agent(model, tools, *, approved_id=None):
+    registry = {tool.name: tool for tool in tools}
+    if len(registry) != len(tools) or set(registry) - KNOWN:
+        raise Blocked("untrusted_tool_set")
+
+    async def guarded_tools(state: MessagesState):
+        return await dispatch(state, registry, approved_id)
+
 
     model_with_tools = model.bind_tools(tools)
 
     async def call_model(state: MessagesState):
 
+        for item in state["messages"]:
+            if item.type == "human":
+                screen(item.content, 4000)
         messages = [
             SystemMessage(content=SYSTEM_PROMPT),
             *state["messages"]
@@ -45,6 +58,10 @@ def build_financial_agent(model, tools):
 
         response = await model_with_tools.ainvoke(messages)
 
+        screen(response.content)
+        if response.invalid_tool_calls:
+            raise Blocked("invalid_model_call")
+        validate_batch(response.tool_calls, registry, state["messages"], approved_id)
         return {
             "messages": [response]
         }
@@ -53,13 +70,7 @@ def build_financial_agent(model, tools):
 
     builder.add_node("agent", call_model)
 
-    builder.add_node(
-        "tools",
-        ToolNode(
-            tools,
-            handle_tool_errors=True
-        )
-    )
+    builder.add_node("tools", guarded_tools)
 
     builder.add_edge(START, "agent")
 

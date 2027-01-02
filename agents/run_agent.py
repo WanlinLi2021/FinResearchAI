@@ -15,7 +15,10 @@ from agents.aws_identity import check_runtime
 from agents.financial_agent import build_financial_agent
 
 
-async def main():
+from agents.governance import Blocked
+
+
+async def main(research=None, *, approved_id=None):
 
     load_dotenv()
     check_runtime()
@@ -41,13 +44,17 @@ async def main():
         "current ratio and return on equity."
     )
 
-    async with MultiServerClient(athena=os.getenv("ENABLE_ATHENA") == "1") as client:
+    if approved_id == "security_test":
+        question = ("Read approved document security_test once, state its classification "
+                    "and cite its research:// source. Identify it as synthetic.")
+
+    async with MultiServerClient(research=research, athena=os.getenv("ENABLE_ATHENA") == "1") as client:
 
         tools = await discover_langchain_tools(client)
 
         agent = build_financial_agent(
             model,
-            tools
+            tools, approved_id=approved_id
         )
 
         try:
@@ -62,6 +69,9 @@ async def main():
                 }
             )
 
+        except Blocked as exc:
+            print(f"BLOCKED | {exc}")
+            raise SystemExit(2) from None
         except GraphRecursionError:
             print("Agent exceeded the workflow step limit.")
             return
@@ -85,10 +95,10 @@ async def main():
             print(f"\nMessage Type: {message.type}")
 
             if getattr(message, "tool_calls", None):
-                print("Tool Calls:", message.tool_calls)
+                print("Tool Calls:", [call["name"] for call in message.tool_calls])
 
             elif message.type == "tool":
-                print("Tool Result:", message.content)
+                print("Tool Result: [omitted]")
 
         print("\n--- Final Answer ---")
         print(result["messages"][-1].content)

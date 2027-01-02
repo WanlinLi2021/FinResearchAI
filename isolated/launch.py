@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import uuid
 
@@ -13,9 +14,9 @@ import boto3
 from agents.aws_identity import verify_agent_identity
 
 IMAGE = "finresearch-agent:local"
-FILES = """agents/aws_identity.py agents/research_store.py agents/run_agent.py
+FILES = """agents/governance.py agents/aws_identity.py agents/research_store.py agents/run_agent.py
 agents/financial_agent.py agents/mcp_tool_adapter.py mcp_clients/multi_server_client.py
-mcp_servers/finance_server.py mcp_servers/database_server.py mcp_servers/search_server.py
+mcp_servers/research_server.py mcp_servers/finance_server.py mcp_servers/database_server.py mcp_servers/search_server.py
 scripts/init_database.py isolated/runtime.py isolated/Dockerfile""".split()
 
 
@@ -35,11 +36,22 @@ def payload(mode):
     region = os.environ["AWS_REGION"]
     role = f"arn:aws:iam::{account}:role/finresearch-agent"
     request = dict(mode=mode, region=region, account=account, bucket=os.environ["BUCKET_NAME"])
-    if mode == "check":
+    if mode != "demo" or os.getenv("APPROVED_KEY"):
         request["key"] = os.environ["APPROVED_KEY"]
+    if mode == "review":
+        if not sys.stdin.isatty():
+            raise SystemExit("Interactive review required")
+        print("One read of synthetic security_test. Send evidence to OpenAI. API charges apply.")
+        if input("Type APPROVE security_test to continue: ") != "APPROVE security_test":
+            raise SystemExit("Denied before STS and model invocation")
+        request["api_key"] = os.environ["OPENAI_API_KEY"]
+    elif mode == "research":
+        if os.getenv("RESEARCH_CATALOG"):
+            request["catalog"] = json.loads(Path(os.environ["RESEARCH_CATALOG"]).read_text())
+        request["document_id"] = os.getenv("DOCUMENT_ID", "security_test")
     elif mode == "demo":
         request["api_key"] = os.environ["OPENAI_API_KEY"]
-    else:
+    elif mode != "check":
         raise ValueError("Unknown mode")
     sts = boto3.Session(profile_name="ostrich", region_name=region).client("sts")
     if sts.get_caller_identity()["Arn"] != f"arn:aws:iam::{account}:user/ostrich":
@@ -57,7 +69,7 @@ def payload(mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["build", "check", "demo"])
+    parser.add_argument("mode", choices=["build", "check", "demo", "research", "review"])
     mode = parser.parse_args().mode
     if mode == "build":
         subprocess.run(["docker", "build", "-f", "isolated/Dockerfile", "-t", IMAGE, "-"],
