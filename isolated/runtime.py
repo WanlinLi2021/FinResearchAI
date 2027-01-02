@@ -8,6 +8,7 @@ import sys
 import boto3
 from botocore.exceptions import ClientError
 
+from agents.audit import sink, stdout_event, span
 from agents.research_store import make_reader
 
 
@@ -36,8 +37,11 @@ def main():
         from mcp_clients.multi_server_client import MultiServerClient
         async def lookup():
             async with MultiServerClient(research=research) as client:
-                result = await client.call_tool("research", "read_approved_research",
+                with span("lookup", "research__read_approved_research") as info:
+                    result = await client.call_tool("research", "read_approved_research",
                                                {"document_id": request["document_id"]})
+                    if "error" in result:
+                        info["status"] = "unavailable"
                 if "error" in result:
                     raise RuntimeError("Document unavailable or digest mismatch")
                 print(json.dumps({k: v for k, v in result.items() if k != "text"}))
@@ -88,4 +92,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sink.set(stdout_event)
+    with span("runtime"):
+        main()

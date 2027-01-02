@@ -1,0 +1,50 @@
+name: Security regression
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: Agent security (Python 3.12)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      RUN_AGENT_AWS_TESTS: "0"
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Install isolated CI dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/security"
+          "$RUNNER_TEMP/security/bin/python" -m pip install -r ci/security-requirements.txt
+          "$RUNNER_TEMP/security/bin/python" -m pip check
+          echo "$RUNNER_TEMP/security/bin" >> "$GITHUB_PATH"
+      - name: Run security suite and verify results
+        run: python ci/security.py
+      - name: Build from the approved file list
+        run: python -m isolated.launch build
+      - name: Exercise container without network or real credentials
+        run: |
+          docker run --rm -i --network=none --read-only --user=10001:10001 \
+            --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=128 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
+            --entrypoint python finresearch-agent:local - < ci/smoke.py

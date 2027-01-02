@@ -11,10 +11,12 @@ import uuid
 
 import boto3
 
+from agents.audit import emit, trace_id
+from isolated.audit_log import trace, relay
 from agents.aws_identity import verify_agent_identity
 
 IMAGE = "finresearch-agent:local"
-FILES = """agents/governance.py agents/aws_identity.py agents/research_store.py agents/run_agent.py
+FILES = """agents/audit.py agents/governance.py agents/aws_identity.py agents/research_store.py agents/run_agent.py
 agents/financial_agent.py agents/mcp_tool_adapter.py mcp_clients/multi_server_client.py
 mcp_servers/research_server.py mcp_servers/finance_server.py mcp_servers/database_server.py mcp_servers/search_server.py
 scripts/init_database.py isolated/runtime.py isolated/Dockerfile""".split()
@@ -40,10 +42,13 @@ def payload(mode):
         request["key"] = os.environ["APPROVED_KEY"]
     if mode == "review":
         if not sys.stdin.isatty():
+            emit("approval", "denied")
             raise SystemExit("Interactive review required")
         print("One read of synthetic security_test. Send evidence to OpenAI. API charges apply.")
         if input("Type APPROVE security_test to continue: ") != "APPROVE security_test":
+            emit("approval", "denied")
             raise SystemExit("Denied before STS and model invocation")
+        emit("approval", "allowed", tool="research__read_approved_research")
         request["api_key"] = os.environ["OPENAI_API_KEY"]
     elif mode == "research":
         if os.getenv("RESEARCH_CATALOG"):
@@ -57,7 +62,7 @@ def payload(mode):
     if sts.get_caller_identity()["Arn"] != f"arn:aws:iam::{account}:user/ostrich":
         raise RuntimeError("Unexpected launcher identity")
     result = sts.assume_role(RoleArn=role, DurationSeconds=900,
-                             RoleSessionName="fr-docker-" + uuid.uuid4().hex)
+                             RoleSessionName="fr-docker-" + (trace_id.get() or uuid.uuid4().hex))
     c = result["Credentials"]
     request["credentials"] = dict(aws_access_key_id=c["AccessKeyId"],
                                   aws_secret_access_key=c["SecretAccessKey"],
@@ -75,14 +80,31 @@ def main():
         subprocess.run(["docker", "build", "-f", "isolated/Dockerfile", "-t", IMAGE, "-"],
                        input=context(), check=True)
         return
+    with trace(mode):
+        execute(mode)
+
+
+def execute(mode):
     image = subprocess.check_output(
         ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE], text=True
     ).strip()
-    subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--read-only",
+    try:
+        data = payload(mode)
+    except SystemExit:
+        raise
+    except Exception:
+        emit("identity", "error", reason="failure")
+        raise
+    emit("identity", "ok")
+    result = subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--read-only",
                     "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
                     "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=10001:10001",
                     "--pids-limit=128", "--memory=1g", "--cpus=1", image],
-                   input=payload(mode), check=True)
+                   input=data, stdout=subprocess.PIPE, check=False)
+    complete = relay(result.stdout.decode("utf-8", errors="replace"))
+    result.check_returncode()
+    if not complete:
+        raise RuntimeError("Missing Step 12 runtime event. Rebuild the image.")
 
 
 if __name__ == "__main__":

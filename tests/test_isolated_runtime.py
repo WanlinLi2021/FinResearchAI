@@ -62,9 +62,12 @@ def test_context():
         assert all(n.endswith(".py") or n == "isolated/Dockerfile" for n in tar.getnames())
 
 
-def test_launch(monkeypatch):
+def test_launch(monkeypatch, tmp_path):
+    import isolated.audit_log as log
+    monkeypatch.setattr(log, "ROOT", tmp_path)
     monkeypatch.setattr("sys.argv", ["launch", "check"])
     with patch.object(launch, "payload", return_value=b"dummy-token"),          patch("subprocess.check_output", return_value="sha256:local"),          patch("subprocess.run") as run:
+        run.return_value.stdout = b'FR_AUDIT_V1 {"event":"runtime","status":"ok"}\n'
         launch.main()
         args = run.call_args.args[0]
         assert "--read-only" in args and "--cap-drop=ALL" in args

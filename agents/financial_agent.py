@@ -2,6 +2,7 @@
 from langchain_core.messages import SystemMessage
 from langgraph.graph import StateGraph, MessagesState, START
 from langgraph.prebuilt import tools_condition
+from agents.audit import span
 from agents.governance import Blocked, KNOWN, dispatch, screen, validate_batch
 
 
@@ -50,18 +51,26 @@ def build_financial_agent(model, tools, *, approved_id=None):
 
         for item in state["messages"]:
             if item.type == "human":
-                screen(item.content, 4000)
+                with span("input"):
+                    screen(item.content, 4000)
         messages = [
             SystemMessage(content=SYSTEM_PROMPT),
             *state["messages"]
         ]
 
-        response = await model_with_tools.ainvoke(messages)
-
-        screen(response.content)
-        if response.invalid_tool_calls:
-            raise Blocked("invalid_model_call")
-        validate_batch(response.tool_calls, registry, state["messages"], approved_id)
+        with span("model") as metrics:
+            response = await model_with_tools.ainvoke(messages)
+            usage = getattr(response, "usage_metadata", None) or {}
+            for field in ("input_tokens", "output_tokens"):
+                metrics[field] = usage.get(field)
+        with span("output"):
+            screen(response.content)
+            if response.invalid_tool_calls:
+                raise Blocked("invalid_model_call")
+        if response.tool_calls:
+            with span("preflight") as info:
+                validate_batch(response.tool_calls, registry, state["messages"], approved_id)
+                info["status"] = "allowed"
         return {
             "messages": [response]
         }

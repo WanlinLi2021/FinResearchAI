@@ -3,6 +3,7 @@ import json
 import re
 import unicodedata
 
+from agents.audit import span
 from jsonschema import validate
 from langchain_core.messages import ToolMessage
 from agents.mcp_tool_adapter import ALLOWED_TOOLS
@@ -82,21 +83,26 @@ def validate_batch(calls, tools, history, approved_id):
 async def dispatch(state, tools, approved_id):
     messages = state["messages"]
     calls = messages[-1].tool_calls
-    validate_batch(calls, tools, messages, approved_id)
+    with span("authorization", calls[0]["name"] if len(calls)==1 else None) as decision:
+        validate_batch(calls, tools, messages, approved_id)
+        decision["status"] = "allowed"
     results = []
     for call in calls:
-        try:
-            raw = await tools[call["name"]].ainvoke(call["args"])
-            text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
-            screen(text)
+        with span("tool", call["name"]) as details:
             try:
-                decoded = json.loads(text)
-            except ValueError:
-                decoded = text
-            inspect_value(decoded)
-        except Blocked:
-            raise
-        except Exception:
-            raise Blocked("tool_failed") from None
+                raw = await tools[call["name"]].ainvoke(call["args"])
+                text = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+                screen(text)
+                try:
+                    decoded = json.loads(text)
+                except ValueError:
+                    decoded = text
+                inspect_value(decoded)
+                if isinstance(decoded, dict) and "error" in decoded:
+                    details["status"] = "unavailable"
+            except Blocked:
+                raise
+            except Exception:
+                raise Blocked("tool_failed") from None
         results.append(ToolMessage(content=text, name=call["name"], tool_call_id=call["id"]))
     return {"messages": results}

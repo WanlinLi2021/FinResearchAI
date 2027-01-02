@@ -1,5 +1,6 @@
 
 import asyncio
+
 import os
 import sys
 
@@ -74,7 +75,7 @@ async def main(research=None, *, approved_id=None):
             raise SystemExit(2) from None
         except GraphRecursionError:
             print("Agent exceeded the workflow step limit.")
-            return
+            raise SystemExit(3) from None
 
         except RateLimitError as exc:
             print("\n--- LLM API Error ---")
@@ -86,7 +87,7 @@ async def main(research=None, *, approved_id=None):
                 print("API rate limit exceeded.")
                 print("Please check your quota and request limits.")
 
-            return
+            raise SystemExit(4) from None
 
         print("\n--- Agent Execution Trace ---")
 
@@ -101,7 +102,8 @@ async def main(research=None, *, approved_id=None):
                 print("Tool Result: [omitted]")
 
         print("\n--- Final Answer ---")
-        print(result["messages"][-1].content)
+        for line in result["messages"][-1].content.splitlines():
+            print("  " + line)
 
 
 if __name__ == "__main__":
